@@ -1,0 +1,163 @@
+@import "tailwindcss";
+@import "@fontsource-variable/gabarito";
+@import "@fontsource-variable/figtree";
+
+/*
+ * Every colour in the app is defined here and nowhere else.
+ * Change a value below and it changes everywhere, in light or dark mode.
+ * Components use the names, for example `bg-surface` or `text-primary`.
+ */
+
+:root {
+  color-scheme: light;
+
+  --page: #f3f7fc;
+  --surface: #ffffff;
+  --surface-muted: #e6eef8;
+  --ink: #14213d;
+  --ink-muted: #52617c;
+  --line: #cbd7e8;
+  --line-strong: #7686a1;
+
+  --primary: #2443c4;
+  --primary-hover: #1b349c;
+  --on-primary: #ffffff;
+  --peg: #ffc42e;
+  --on-peg: #14213d;
+
+  --success: #11694a;
+  --success-soft: #d9f2e6;
+  --warning: #7a5200;
+  --warning-soft: #fff0c7;
+  --danger: #b3261e;
+  --danger-soft: #fde4e1;
+
+  --garment-1: #2443c4;
+  --garment-2: #e5527f;
+  --garment-3: #18a08a;
+  --garment-4: #f08a3c;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --page: #0d172e;
+  --surface: #15223f;
+  --surface-muted: #1f3056;
+  --ink: #eaf0fb;
+  --ink-muted: #a6b5d1;
+  --line: #2d4069;
+  --line-strong: #7589b3;
+
+  --primary: #9db2ff;
+  --primary-hover: #bccaff;
+  --on-primary: #0d172e;
+  --peg: #ffcf55;
+  --on-peg: #0d172e;
+
+  --success: #7ddcb2;
+  --success-soft: #143d37;
+  --warning: #ffd479;
+  --warning-soft: #453816;
+  --danger: #ffaaa3;
+  --danger-soft: #4c2230;
+
+  --garment-1: #7f9aff;
+  --garment-2: #f07da1;
+  --garment-3: #45c4ae;
+  --garment-4: #f8a765;
+}
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  /* Remove Tailwind's own palette, so a colour that is not listed above cannot be used. */
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-peg: var(--peg);
+  --color-on-peg: var(--on-peg);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-garment-1: var(--garment-1);
+  --color-garment-2: var(--garment-2);
+  --color-garment-3: var(--garment-3);
+  --color-garment-4: var(--garment-4);
+
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Gabarito Variable", "Figtree Variable", ui-sans-serif, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply min-h-dvh bg-page font-sans text-ink antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-display font-semibold text-balance;
+  }
+
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-primary;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  /* On narrow screens the clock icon covers the time. Tapping the field still opens the picker. */
+  @media (width < 40rem) {
+    input[type="time"]::-webkit-calendar-picker-indicator {
+      display: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Garments swing once when they are hung on the line. */
+@utility sway {
+  transform-origin: top center;
+  animation: sway 1.4s ease-out;
+}
+
+@keyframes sway {
+  0% {
+    transform: rotate(7deg);
+  }
+  35% {
+    transform: rotate(-4deg);
+  }
+  70% {
+    transform: rotate(2deg);
+  }
+  100% {
+    transform: rotate(0);
+  }
+}
