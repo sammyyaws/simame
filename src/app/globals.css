@@ -141,6 +141,17 @@
   }
 }
 
+/* The pin on the location map. */
+.map-pin {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 3px solid var(--surface);
+  border-radius: 50% 50% 50% 0;
+  background: var(--primary);
+  rotate: -45deg;
+}
+
 /* Garments swing once when they are hung on the line. */
 @utility sway {
   transform-origin: top center;

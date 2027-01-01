@@ -5,13 +5,14 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import { SectionNav } from "@/components/layout/section-nav";
 import { PageHeader } from "@/components/ui/page";
+import { PhotoButton } from "@/components/ui/photo-button";
 import { QueryState } from "@/components/ui/query-state";
 import { routes } from "@/config/routes";
 import { text } from "@/content";
 import type { Branch } from "@/lib/types";
 import { useSaved } from "@/lib/use-saved";
 
-import { useBranch, useCreateBranch, useUpdateBranch } from "./api";
+import { useBranch, useBranchPhoto, useCreateBranch, useUpdateBranch } from "./api";
 import { BranchForm } from "./branch-form";
 
 const copy = text.branches;
@@ -68,9 +69,18 @@ export function NewBranch() {
 export function EditBranch() {
   const branch = useCurrentBranch();
   const update = useUpdateBranch(branch.id);
+  const photo = useBranchPhoto(branch.id);
   const saved = useSaved();
   return (
     <div className="max-w-lg">
+      <div className="mb-8">
+        <h2 className="text-xl">{copy.photoTitle}</h2>
+        <p className="mb-3 text-ink-muted">{copy.photoHelp}</p>
+        <PhotoButton
+          label={branch.has_photo ? text.documents.replace : text.photos.add}
+          onSend={(file) => photo.mutateAsync(file).then(() => saved(copy.photoSaved))}
+        />
+      </div>
       <BranchForm
         branch={branch}
         submitLabel={text.common.save}

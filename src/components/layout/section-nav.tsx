@@ -9,6 +9,7 @@ export type NavItem = {
   href: string;
   label: string;
   /** Match only this exact page. */ exact?: boolean;
+  /** Things waiting there. */ count?: number;
 };
 
 export function SectionNav({ label, items }: { label: string; items: NavItem[] }) {
@@ -16,7 +17,7 @@ export function SectionNav({ label, items }: { label: string; items: NavItem[] }
   return (
     <nav aria-label={label} className="mb-8 overflow-x-auto border-b border-line">
       <ul className="flex gap-6">
-        {items.map(({ href, label, exact }) => {
+        {items.map(({ href, label, exact, count }) => {
           const isCurrent = pathname === href || (!exact && pathname.startsWith(`${href}/`));
           return (
             <li key={href}>
@@ -31,6 +32,9 @@ export function SectionNav({ label, items }: { label: string; items: NavItem[] }
                 )}
               >
                 {label}
+                {Boolean(count) && (
+                  <span className="ml-2 rounded-full bg-peg px-2 text-sm text-on-peg">{count}</span>
+                )}
               </Link>
             </li>
           );

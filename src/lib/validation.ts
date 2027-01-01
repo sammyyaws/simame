@@ -40,6 +40,12 @@ export const wholeNumber = (min: number) =>
 export const money = (currency: string) =>
   check(copy.money, (value) => fromInput(String(value), currency) !== null);
 
+/** Empty, or an amount that may be zero. */
+export const optionalMoney = (currency: string) =>
+  string()
+    .trim()
+    .test("valid", copy.money, (value) => !value || fromInput(value, currency) !== null);
+
 /** An empty price means "not offered", but zero is never a price. */
 export const optionalPrice = (currency: string) =>
   string()

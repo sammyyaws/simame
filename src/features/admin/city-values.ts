@@ -18,6 +18,7 @@ export type PricingValues = {
   road_factor: string;
   minimum_order: string;
   express_charge: string;
+  compensation_cap: string;
   rider_commission_rate: string;
   distance_bands: { up_to_km: string; fee: string }[];
 };
@@ -27,6 +28,7 @@ export const pricingSchema = (currency: string) =>
     road_factor: positiveNumber(2),
     minimum_order: money(currency),
     express_charge: money(currency),
+    compensation_cap: money(currency),
     rider_commission_rate: percentage,
     distance_bands: array()
       .of(object({ up_to_km: positiveNumber(2), fee: money(currency) }))
@@ -38,6 +40,7 @@ export const toPricingValues = (pricing: CityPricing, currency: string): Pricing
   rider_commission_rate: pricing.rider_commission_rate,
   minimum_order: toInput(pricing.minimum_order, currency),
   express_charge: toInput(pricing.express_charge, currency),
+  compensation_cap: toInput(pricing.compensation_cap, currency),
   distance_bands: pricing.distance_bands.map((band) => ({
     up_to_km: band.up_to_km,
     fee: toInput(band.fee, currency),
@@ -54,6 +57,7 @@ export function toPricing(values: PricingValues, currency: string): CityPricing 
     rider_commission_rate: values.rider_commission_rate,
     minimum_order: amount(values.minimum_order),
     express_charge: amount(values.express_charge),
+    compensation_cap: amount(values.compensation_cap),
     distance_bands: bands,
     // The furthest distance with a fee is the city's limit.
     max_distance_km: bands.at(-1)?.up_to_km ?? "",
@@ -64,6 +68,7 @@ export const emptyPricing: PricingValues = {
   road_factor: "",
   minimum_order: "",
   express_charge: "",
+  compensation_cap: "",
   rider_commission_rate: "",
   distance_bands: [{ up_to_km: "", fee: "" }],
 };

@@ -34,7 +34,7 @@ export const CityFields = ({ countries }: { countries: AdminCountry[] }) => (
       <TextField name="timezone" label={copy.timezone} hint={copy.timezoneHint} />
     </div>
     <h3 className="text-lg">{copy.centre}</h3>
-    <LocationFields allowDevice={false} />
+    <LocationFields />
     <TextField
       name="radius_km"
       label={copy.radius}
@@ -96,6 +96,11 @@ export const PricingFields = ({
     </FieldArray>
     <div className="grid gap-4 sm:grid-cols-2">
       <MoneyField name={`${prefix}minimum_order`} label={copy.minimumOrder} currency={currency} />
+      <MoneyField
+        name={`${prefix}compensation_cap`}
+        label={copy.compensationCap}
+        currency={currency}
+      />
       <MoneyField name={`${prefix}express_charge`} label={copy.expressCharge} currency={currency} />
       <TextField
         name={`${prefix}road_factor`}

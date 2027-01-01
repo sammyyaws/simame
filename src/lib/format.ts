@@ -1,9 +1,19 @@
 import { env } from "@/config/env";
 
-export const formatDate = (iso: string) =>
-  new Intl.DateTimeFormat(env.locale, { dateStyle: "medium", timeStyle: "short" }).format(
+/** Shown in the city's time zone when one is given, otherwise in the reader's own. */
+export const formatDate = (iso: string, timeZone?: string) =>
+  new Intl.DateTimeFormat(env.locale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(
     new Date(iso),
   );
+
+/** A calendar date without a time, such as "2027-01-04". */
+export const formatDay = (date: string) =>
+  new Intl.DateTimeFormat(env.locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
 
 /** Monday is 0, as in the API. 1 January 2024 was a Monday. */
 export const weekdayName = (weekday: number) =>

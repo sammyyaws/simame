@@ -6,5 +6,7 @@ function required(name: string, value: string | undefined) {
 
 export const env = {
   locale: required("NEXT_PUBLIC_LOCALE", process.env.NEXT_PUBLIC_LOCALE),
+  mapTiles: required("NEXT_PUBLIC_MAP_TILES", process.env.NEXT_PUBLIC_MAP_TILES),
+  mapAttribution: process.env.NEXT_PUBLIC_MAP_ATTRIBUTION ?? "",
   mapLink: required("NEXT_PUBLIC_MAP_LINK", process.env.NEXT_PUBLIC_MAP_LINK),
 };

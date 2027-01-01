@@ -1,5 +1,4 @@
-/** All screen text. To add a language, copy this file and translate the values. */
-export const en = {
+export const base = {
   app: {
     name: "Simame",
     description:
@@ -8,6 +7,8 @@ export const en = {
   nav: {
     home: "Simame home",
     main: "Main",
+    findLaundry: "Find a laundry",
+    orders: "My orders",
     forLaundries: "For laundries",
     partner: "My laundry",
     admin: "Admin",
@@ -32,6 +33,8 @@ export const en = {
     checkMap: "Check on the map",
     off: "Off",
     dismiss: "Dismiss",
+    call: "Call {phone}",
+    photo: "Photo",
   },
   errors: {
     offline: "You seem to be offline. Check your connection and try again.",
@@ -64,6 +67,7 @@ export const en = {
     intro:
       "Simame is Twi for “wash for me”. Pick a laundry you like, pay once, and see every step until your clothes are back.",
     registerLaundry: "Register your laundry",
+    findLaundry: "Find a laundry",
     seeHow: "See how it works",
     lineTitle: "What you will see on every order",
     lineChoice: "How clothes reach the laundry",
@@ -146,6 +150,8 @@ export const en = {
       details: "Business details",
       documents: "Documents",
       branches: "Branches",
+      orders: "Orders",
+      earnings: "Earnings",
     },
     name: "Laundry name",
     phone: "Business phone",
@@ -207,11 +213,26 @@ export const en = {
     locationHelp:
       "Stand in the shop and use your current location. Customers get directions to this point.",
     useLocation: "Use my current location",
+    map: "Map. Tap to move the pin.",
+    typeLocation: "Type the numbers instead",
     locating: "Finding your location",
     locationDenied: "Your location was not shared. Allow it in the browser, or type the numbers.",
     latitude: "Latitude",
     longitude: "Longitude",
     isActive: "This branch is open for business",
+    handoverTitle: "How clothes reach you and go back",
+    offersSelf: "Customers can drop off and collect",
+    offersPartner: "Our own rider",
+    offersSimame: "Simame riders",
+    partnerFee: "Your own fee for one trip",
+    partnerFeeHint: "Leave empty to use the city's fees",
+    timesTitle: "How long you need",
+    turnaround: "Usual time in hours",
+    express: "Express time in hours",
+    expressHint: "Leave empty if you have no express service",
+    photoTitle: "Shopfront photo",
+    photoHelp: "Helps customers recognise your shop.",
+    photoSaved: "Photo saved.",
     closed: "Closed for now",
     priceCount: "{count} prices set",
     noPrices: "No prices yet",
@@ -242,9 +263,15 @@ export const en = {
   admin: {
     nav: {
       label: "Admin",
+      orders: "Orders",
+      dispatch: "Trips",
+      claims: "Problem reports",
       partners: "Laundries",
+      riders: "Riders",
+      money: "Money",
       cities: "Cities and fees",
       catalogue: "Services and garments",
+      settings: "Settings",
     },
     partnersTitle: "Laundries",
     filter: "Status",
@@ -304,6 +331,7 @@ export const en = {
     roadFactorHint: "Straight-line distance is multiplied by this",
     minimumOrder: "Minimum order",
     expressCharge: "Express charge",
+    compensationCap: "Most we pay for a problem",
     riderCommission: "Rider commission (%)",
     newRegion: "Region not in the list?",
     regionName: "New region name",

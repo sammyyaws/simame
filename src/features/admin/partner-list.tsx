@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useState } from "react";
 import { LuChevronRight } from "react-icons/lu";
 
+import { Choices } from "@/components/ui/choices";
 import { Pager } from "@/components/ui/pager";
 import { PageHeader, RowList } from "@/components/ui/page";
 import { QueryState } from "@/components/ui/query-state";
 import { routes } from "@/config/routes";
 import { text } from "@/content";
-import { cx } from "@/lib/cx";
 import { fill, formatDate } from "@/lib/format";
 import type { PartnerStatus } from "@/lib/types";
 
@@ -25,23 +25,13 @@ export function PartnerList() {
   return (
     <>
       <PageHeader title={copy.partnersTitle} />
-      <div role="group" aria-label={copy.filter} className="mb-6 flex flex-wrap gap-2">
-        {STATUSES.map((option) => (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={option === status}
-            onClick={() => setView({ status: option, page: 1 })}
-            className={cx(
-              "min-h-11 rounded-lg border px-4 font-semibold",
-              option === status
-                ? "border-primary bg-primary text-on-primary"
-                : "border-line-strong hover:bg-surface-muted",
-            )}
-          >
-            {text.partner.status[option]}
-          </button>
-        ))}
+      <div className="mb-6">
+        <Choices
+          label={copy.filter}
+          value={status}
+          onChange={(next) => setView({ status: next, page: 1 })}
+          options={STATUSES.map((value) => ({ value, label: text.partner.status[value] }))}
+        />
       </div>
       <QueryState query={query}>
         {(data) =>

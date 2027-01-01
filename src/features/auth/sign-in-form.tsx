@@ -91,7 +91,7 @@ function CodeStep({ sent, onChangePhone }: { sent: CodeSent; onChangePhone: () =
         submitLabel={copy.verify}
         onSubmit={async ({ code }) => {
           const { user } = await signIn.mutateAsync({ phone: sent.phone, code: code.trim() });
-          const home = hasRole(user, ADMIN_ROLES) ? routes.admin : routes.partner;
+          const home = hasRole(user, ADMIN_ROLES) ? routes.adminOrders : routes.laundries;
           router.replace(safeNext(next, home));
         }}
       >

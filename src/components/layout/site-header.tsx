@@ -33,6 +33,14 @@ function Links() {
 
   return (
     <>
+      <Link className={item} href={routes.laundries}>
+        {text.nav.findLaundry}
+      </Link>
+      {user && (
+        <Link className={item} href={routes.orders}>
+          {text.nav.orders}
+        </Link>
+      )}
       <Link className={item} href={routes.partner}>
         {user ? text.nav.partner : text.nav.forLaundries}
       </Link>
@@ -71,11 +79,11 @@ export function SiteHeader() {
     <header className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
       <Logo />
       <div className="flex items-center gap-2 sm:gap-6">
-        <nav aria-label={text.nav.main} className="hidden gap-6 sm:flex">
+        <nav aria-label={text.nav.main} className="hidden gap-6 lg:flex">
           <Links />
         </nav>
         <ThemeToggle />
-        <details ref={menu} className="relative sm:hidden">
+        <details ref={menu} className="relative lg:hidden">
           <summary
             aria-label={text.nav.menu}
             className="grid size-11 list-none place-items-center rounded-lg text-xl hover:bg-surface-muted [&::-webkit-details-marker]:hidden"

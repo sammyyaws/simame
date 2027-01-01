@@ -9,7 +9,20 @@ type Profile = { partner: Partner | null };
 export type PartnerDetails = Pick<Partner, "name" | "phone" | "email" | "country">;
 export type BranchDetails = Pick<
   Branch,
-  "name" | "phone" | "city" | "address" | "landmark" | "latitude" | "longitude" | "is_active"
+  | "name"
+  | "phone"
+  | "city"
+  | "address"
+  | "landmark"
+  | "latitude"
+  | "longitude"
+  | "is_active"
+  | "turnaround_hours"
+  | "express_hours"
+  | "offers_self_service"
+  | "offers_partner_rider"
+  | "offers_simame_rider"
+  | "partner_delivery_fee"
 >;
 
 const keys = {
@@ -37,7 +50,7 @@ export const useRegisterPartner = () =>
   );
 
 export const useUpdatePartner = () =>
-  useProfileMutation((body: PartnerDetails) =>
+  useProfileMutation((body: Partial<Partner>) =>
     api<Profile>(endpoints.partnerProfile, { method: "PATCH", body }),
   );
 
@@ -85,6 +98,13 @@ export const useUpdateBranch = (id: string) =>
   useBranchMutation((body: BranchDetails) =>
     api<Branch>(endpoints.partnerBranch(id), { method: "PATCH", body }),
   );
+
+export const useBranchPhoto = (id: string) =>
+  useBranchMutation((file: File) => {
+    const body = new FormData();
+    body.set("file", file);
+    return api<Branch>(endpoints.partnerBranchPhoto(id), { method: "POST", body });
+  });
 
 export const useSetSchedule = (id: string) =>
   useBranchMutation((body: Schedule) =>

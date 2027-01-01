@@ -18,8 +18,12 @@ const shapes: ReactNode[] = [
 
 const fills = ["fill-garment-1", "fill-garment-2", "fill-garment-3", "fill-garment-4"];
 
-export const Garment = ({ index }: { index: number }) => (
-  <svg viewBox="0 0 80 80" aria-hidden className={`w-full ${fills[index % fills.length]}`}>
+export const Garment = ({ index, isColoured }: { index: number; isColoured: boolean }) => (
+  <svg
+    viewBox="0 0 80 80"
+    aria-hidden
+    className={`w-full ${isColoured ? fills[index % fills.length] : "fill-surface-muted stroke-line-strong"}`}
+  >
     {shapes[index % shapes.length]}
   </svg>
 );

@@ -5,11 +5,11 @@ import { object } from "yup";
 
 import { AppForm } from "@/components/forms/app-form";
 import { MoneyField } from "@/components/forms/fields";
+import { Choices } from "@/components/ui/choices";
 import { RowList } from "@/components/ui/page";
 import { QueryState } from "@/components/ui/query-state";
 import { text } from "@/content";
 import { useCatalogue } from "@/features/catalogue/api";
-import { cx } from "@/lib/cx";
 import { fill } from "@/lib/format";
 import { fromInput, toInput } from "@/lib/money";
 import type { Catalogue, PriceList } from "@/lib/types";
@@ -71,31 +71,18 @@ function PriceGrid({ catalogue, list }: { catalogue: Catalogue; list: PriceList 
     >
       {(values, errors) => (
         <>
-          <div role="group" aria-label={copy.services} className="flex flex-wrap gap-2">
-            {catalogue.services.map((service) => {
-              const isCurrent = service.id === current;
-              const count = Object.values(values[service.id]).filter(Boolean).length;
-              return (
-                <button
-                  key={service.id}
-                  type="button"
-                  aria-pressed={isCurrent}
-                  onClick={() => setCurrent(service.id)}
-                  className={cx(
-                    "min-h-11 rounded-lg border px-4 py-1 text-left font-semibold",
-                    isCurrent
-                      ? "border-primary bg-primary text-on-primary"
-                      : "border-line-strong hover:bg-surface-muted",
-                  )}
-                >
-                  {service.name}
-                  <span className="block text-sm font-normal">
-                    {errors[service.id] ? copy.check : fill(copy.count, { count })}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <Choices
+            label={copy.services}
+            value={current}
+            onChange={setCurrent}
+            options={catalogue.services.map(({ id, name }) => ({
+              value: id,
+              label: name,
+              detail: errors[id]
+                ? copy.check
+                : fill(copy.count, { count: Object.values(values[id]).filter(Boolean).length }),
+            }))}
+          />
           <RowList>
             {catalogue.garment_types.map((garment) => (
               <li

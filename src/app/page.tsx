@@ -2,7 +2,7 @@ import { ButtonLink } from "@/components/ui/button";
 import { routes } from "@/config/routes";
 import { text } from "@/content";
 import { CityStatus } from "@/features/home/city-status";
-import { WashingLine } from "@/features/home/washing-line";
+import { LineDemo } from "@/features/home/line-demo";
 
 const copy = text.home;
 
@@ -13,7 +13,7 @@ export default function HomePage() {
         <h1 className="max-w-[14ch] text-5xl leading-[0.98] font-bold sm:text-7xl">{copy.title}</h1>
         <p className="mt-6 max-w-[52ch] text-lg">{copy.intro}</p>
         <div className="mt-8 flex flex-wrap gap-3">
-          <ButtonLink href={routes.partner}>{copy.registerLaundry}</ButtonLink>
+          <ButtonLink href={routes.laundries}>{copy.findLaundry}</ButtonLink>
           <ButtonLink href="#how" variant="outline">
             {copy.seeHow}
           </ButtonLink>
@@ -21,7 +21,7 @@ export default function HomePage() {
         <CityStatus />
       </div>
 
-      <WashingLine />
+      <LineDemo />
 
       <section id="how" className="scroll-mt-8">
         <h2 className="text-3xl sm:text-4xl">{copy.howTitle}</h2>

@@ -19,6 +19,18 @@ npm run dev
 
 Open http://localhost:3000. With the default settings, sign-in codes appear in the API log.
 
+## Who uses what
+
+| Address | For |
+|---|---|
+| `/laundries`, `/orders` | Customers: find a laundry, order, pay, track, report a problem, review |
+| `/partner` | Laundries: orders, branches, prices, earnings |
+| `/trips/<secret>` | Riders: one trip, opened from an SMS link, without an account |
+| `/admin` | Administrators: orders, trips, problem reports, riders, payouts, cities, settings |
+| `/pay/sandbox` | Test payments, until the API is set to a real payment company |
+
+The map in location forms uses the tiles in `NEXT_PUBLIC_MAP_TILES`. The public OpenStreetMap server suits testing and light use; choose a tile provider before the site gets busy.
+
 ## Checks
 
 ```sh
@@ -35,7 +47,7 @@ npm run build
 | To change | Edit |
 |---|---|
 | Any colour, in light or dark mode | `src/app/globals.css` |
-| Any text on screen | `src/content/en.ts` |
+| Any text on screen | `src/content/en/` |
 | Page addresses and API paths | `src/config/` |
 | Buttons, lists, alerts | `src/components/ui/` |
 | Form inputs and form behaviour | `src/components/forms/` |

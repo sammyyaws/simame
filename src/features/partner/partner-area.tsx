@@ -26,7 +26,9 @@ export function useOwnPartner() {
 
 const navItems = [
   { href: routes.partner, label: copy.nav.overview, exact: true },
+  { href: routes.partnerOrders, label: copy.nav.orders },
   { href: routes.partnerBranches, label: copy.nav.branches },
+  { href: routes.partnerEarnings, label: copy.nav.earnings },
   { href: routes.partnerDocuments, label: copy.nav.documents },
   { href: routes.partnerDetails, label: copy.nav.details },
 ];
