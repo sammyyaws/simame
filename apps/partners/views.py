@@ -1,4 +1,5 @@
 from django.db import IntegrityError, transaction
+from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
@@ -31,9 +32,6 @@ from .services import (
     submit_partner,
 )
 
-# These can change at any time, even after the application is locked.
-PAYOUT_FIELDS = {"payout_network", "payout_number", "payout_name"}
-
 
 class OwnPartnerMixin:
     """Every partner endpoint starts from the signed-in owner, never from an id in the request."""
@@ -52,9 +50,11 @@ class OwnPartnerMixin:
 
 
 class PartnerProfileView(OwnPartnerMixin, APIView):
+    @extend_schema(responses=PartnerSerializer)
     def get(self, request):
         return self.partner_response(self.find_partner())
 
+    @extend_schema(request=PartnerSerializer, responses=PartnerSerializer)
     def post(self, request):
         serializer = PartnerSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -65,10 +65,10 @@ class PartnerProfileView(OwnPartnerMixin, APIView):
             raise BusinessRuleError("You already registered a laundry.", "partner_exists") from exc
         return self.partner_response(partner, status=status.HTTP_201_CREATED)
 
+    @extend_schema(request=PartnerSerializer, responses=PartnerSerializer)
     def patch(self, request):
         partner = self.get_partner()
-        if not set(request.data) <= PAYOUT_FIELDS:
-            ensure_editable(partner)
+        ensure_editable(partner)
         serializer = PartnerSerializer(partner, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         return self.partner_response(serializer.save())
@@ -77,6 +77,7 @@ class PartnerProfileView(OwnPartnerMixin, APIView):
 class PartnerDocumentView(OwnPartnerMixin, APIView):
     parser_classes = [MultiPartParser]
 
+    @extend_schema(request=DocumentUploadSerializer, responses=PartnerSerializer)
     def post(self, request):
         partner = self.get_partner()
         serializer = DocumentUploadSerializer(data=request.data, context={"partner": partner})
@@ -86,6 +87,7 @@ class PartnerDocumentView(OwnPartnerMixin, APIView):
 
 
 class PartnerSubmitView(OwnPartnerMixin, APIView):
+    @extend_schema(request=None, responses=PartnerSerializer)
     def post(self, request):
         return self.partner_response(submit_partner(self.get_partner(), actor=request.user))
 
@@ -94,11 +96,10 @@ class PartnerBranchViewSet(OwnPartnerMixin, viewsets.ModelViewSet):
     serializer_class = BranchSerializer
     pagination_class = None
     http_method_names = ["get", "post", "patch", "put", "options"]
+    queryset = Branch.objects.select_related("city__region__country")
 
     def get_queryset(self):
-        return Branch.objects.filter(partner__owner=self.request.user).select_related(
-            "city__region__country"
-        )
+        return super().get_queryset().filter(partner__owner=self.request.user.pk)
 
     def get_serializer_context(self):
         return {**super().get_serializer_context(), "partner": self.find_partner()}
@@ -110,6 +111,7 @@ class PartnerBranchViewSet(OwnPartnerMixin, viewsets.ModelViewSet):
         self.get_partner()
         return super().create(request, *args, **kwargs)
 
+    @extend_schema(request=ScheduleSerializer)
     @action(detail=True, methods=["put"])
     def schedule(self, request, pk=None):
         branch = self.get_object()
@@ -119,6 +121,7 @@ class PartnerBranchViewSet(OwnPartnerMixin, viewsets.ModelViewSet):
         set_schedule(branch, special_days=values.pop("upcoming_special_days"), **values)
         return Response(self.get_serializer(self.get_object()).data)
 
+    @extend_schema(request=BranchPhotoSerializer)
     @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
     def photo(self, request, pk=None):
         branch = self.get_object()
@@ -127,6 +130,7 @@ class PartnerBranchViewSet(OwnPartnerMixin, viewsets.ModelViewSet):
         save_branch_photo(branch, serializer.validated_data["file"])
         return Response(self.get_serializer(branch).data)
 
+    @extend_schema(request=PriceListSerializer)
     @action(detail=True, methods=["get", "put"])
     def prices(self, request, pk=None):
         branch = self.get_object()
@@ -145,6 +149,7 @@ class AdminPartnerViewSet(viewsets.ReadOnlyModelViewSet):
     def get_serializer_class(self):
         return AdminPartnerListSerializer if self.action == "list" else AdminPartnerSerializer
 
+    @extend_schema(request=DecisionSerializer)
     @action(detail=True, methods=["post"])
     def decision(self, request, pk=None):
         serializer = DecisionSerializer(data=request.data)

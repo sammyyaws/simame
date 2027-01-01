@@ -10,7 +10,6 @@ from django.utils import timezone
 from apps.logistics.models import Direction, Handover, HandoverStatus
 from apps.logistics.services import (
     close_trips,
-    require_photo,
     send_collection_code,
     start_paid_retries,
 )
@@ -27,9 +26,9 @@ from common.time import hours_from_now, minutes_from_now
 from .booking import expected_ready, turnaround
 from .history import lock_order, recalculate, set_handover_status, set_status
 from .models import (
-    Adjustment,
-    AdjustmentStatus,
+    HandoverMethod,
     Order,
+    OrderCount,
     OrderItem,
     OrderStatus,
     PhotoStage,
@@ -78,6 +77,16 @@ def _require_fresh(quote):
         raise BusinessRuleError("This price has expired. Check it again.", "quote_expired")
 
 
+def _require_few_bookings(customer):
+    """Booking is free, so a limit stops people from filling laundries they never visit."""
+    limit = PlatformSettings.load().max_open_bookings
+    if customer.orders.filter(status=OrderStatus.CONFIRMED).count() >= limit:
+        raise BusinessRuleError(
+            "You have orders the laundry is still waiting for. Bring or cancel one first.",
+            "too_many_bookings",
+        )
+
+
 def _agreed_terms(quote):
     """Prices, rates and dates copied into the order, so later changes never reach it."""
     branch = quote.branch
@@ -117,6 +126,7 @@ def create_order(quote, customer):
     if existing := Order.objects.filter(quote=quote).first():
         return existing
     _require_fresh(quote)
+    _require_few_bookings(customer)
     order = Order.objects.create(
         customer=customer,
         code=_new_code(),
@@ -124,13 +134,18 @@ def create_order(quote, customer):
         **_agreed_terms(quote),
     )
     _add_contents(order, quote)
-    set_status(order, OrderStatus.AWAITING_PAYMENT, actor=customer)
+    if amount_due(order):
+        set_status(order, OrderStatus.AWAITING_PAYMENT, actor=customer)
+    else:
+        _confirm(order, actor=customer)
     return order
 
 
-def _confirm(order):
+def _confirm(order, *, actor=None):
     limits = PlatformSettings.load()
-    set_status(order, OrderStatus.CONFIRMED, confirmed_at=timezone.now(), answer_by=None)
+    set_status(
+        order, OrderStatus.CONFIRMED, actor=actor, confirmed_at=timezone.now(), answer_by=None
+    )
     notify_laundry(
         "new_order",
         order,
@@ -145,7 +160,7 @@ def on_payment_received(sender, order, **kwargs):
         if order.status == OrderStatus.AWAITING_PAYMENT:
             _confirm(order)
         elif order.status == OrderStatus.AWAITING_APPROVAL:
-            set_status(order, OrderStatus.AT_LAUNDRY, answer_by=None, note="Extra items paid")
+            _count_agreed(order)
         start_paid_retries(order)
     settle_balance(order, "Paid more than the order total")
 
@@ -235,8 +250,11 @@ def cancel_order(order, *, actor=None, reason="", tell_laundry=True):
     for handover in order.handovers.all():
         if handover.retry_pay_by:
             handover.charged -= handover.fee
-        # The next trip has not started, so it is free. Earlier trips stay charged.
-        if handover.status in (HandoverStatus.SCHEDULED, HandoverStatus.RIDER_ASSIGNED):
+        # The next trip has not started, so it is free. Earlier trips by Simame riders stay
+        # charged; a laundry's own trip would only have been paid after counting.
+        if handover.method == HandoverMethod.PARTNER_RIDER:
+            handover.charged = 0
+        elif handover.status in (HandoverStatus.SCHEDULED, HandoverStatus.RIDER_ASSIGNED):
             handover.charged = max(handover.charged - handover.fee, 0)
         handover.retry_pay_by = None
         handover.save()
@@ -263,17 +281,10 @@ def cancel_order(order, *, actor=None, reason="", tell_laundry=True):
     return order
 
 
-# --- At the laundry
+# --- Counting, agreeing and paying
 
 
-def _count_items(order, counts, extras):
-    """Store what was counted. Returns True when there is more than the customer paid for."""
-    has_more = False
-    for item in order.items.all():
-        item.counted_quantity = counts.get(item.pk, 0)
-        item.billed_quantity = min(item.counted_quantity, item.quantity)
-        has_more |= item.counted_quantity > item.quantity
-        item.save()
+def _add_extras(order, extras):
     prices = {(p.service_id, p.garment_type_id): p for p in order.branch.prices.select_related()}
     for extra in extras:
         key = (extra["service"], extra["garment_type"])
@@ -291,89 +302,225 @@ def _count_items(order, counts, extras):
             unit_amount=price.amount,
             quantity=0,
             counted_quantity=extra["quantity"],
-            billed_quantity=0,
+            billed_quantity=extra["quantity"],
         )
-        has_more = True
-    return has_more
 
 
-@transaction.atomic
-def receive_order(order, *, counts, extras, note, actor):
-    order = lock_order(order.pk)
-    require_status(order, OrderStatus.CONFIRMED)
+def _store_count(order, counts, extras, *, note, actor):
+    """Everything counted is billed, unless the customer already chose to wash fewer."""
+    for item in order.items.all():
+        counted, before = counts.get(item.pk, 0), item.counted_quantity
+        has_choice = item.agreed_quantity is not None and before is not None and counted <= before
+        item.billed_quantity = min(item.billed_quantity, counted) if has_choice else counted
+        item.counted_quantity = counted
+        item.save()
+    _add_extras(order, extras)
+    set_express_charge(order)
+    recalculate(order)
+    items = list(order.items.all())
+    return OrderCount.objects.create(
+        order=order,
+        items=[
+            {"name": f"{i.garment_name}, {i.service_name}", "quantity": i.counted_quantity}
+            for i in items
+        ],
+        item_count=sum(item.counted_quantity for item in items),
+        total=sum(i.counted_quantity * i.unit_amount for i in items),
+        note=note,
+        counted_by=str(actor),
+    )
+
+
+def set_express_charge(order):
+    is_washed = any(item.billed_quantity for item in order.items.all())
+    order.express_charge = order.quote.express_charge if is_washed else 0
+    order.save(update_fields=["express_charge", "updated_at"])
+
+
+def local_time(order, moment):
+    return f"{timezone.localtime(moment, ZoneInfo(order.city.timezone)):%d %b %H:%M}"
+
+
+def _count_agreed(order, *, actor=None):
+    """The count is accepted and nothing is left to pay."""
+    if order.is_unwashed:
+        _send_back(order, actor=actor)
+        return
+    for item in order.items.all():
+        item.agreed_quantity = item.billed_quantity
+        item.save()
+    order.agreed_at = order.agreed_at or timezone.now()
+    set_status(order, OrderStatus.AT_LAUNDRY, actor=actor, answer_by=None, note="Count agreed")
+    settle_balance(order, "Fewer items to wash")
+    notify_laundry("order_paid", order)
+
+
+def _ask_customer(order, *, actor, message, **values):
+    """Show the customer the count. Paying is how they agree with it."""
+    if not amount_due(order):
+        _count_agreed(order, actor=actor)
+        return
+    answer_by = hours_from_now(PlatformSettings.load().customer_answer_hours)
+    set_status(order, OrderStatus.AWAITING_APPROVAL, actor=actor, answer_by=answer_by)
+    notify_customer(message, order, **values)
+
+
+def _receive(order, *, actor):
+    """The clothes reach the laundry: close the way in, before the first count."""
     inbound = order.handover(Direction.INBOUND)
     inbound.order = order
     expected = HandoverStatus.SCHEDULED if inbound.is_self_service else HandoverStatus.IN_TRANSIT
     if inbound.status != expected:
         raise BusinessRuleError("The rider has not collected these clothes yet.", "not_collected")
-    if not sum(counts.values()) + sum(extra["quantity"] for extra in extras):
-        raise BusinessRuleError("Count at least one item.", "nothing_counted")
-    require_photo(order, PhotoStage.RECEIVED)
-
     now = timezone.now()
-    old_total = order.total
-    has_more = _count_items(order, counts, extras)
     set_handover_status(inbound, HandoverStatus.DONE, actor=actor, done_at=now)
     close_trips(inbound)
+    order.received_at = now
     order.expected_ready_at = now + turnaround(order.branch, order.is_express)
-    set_status(order, OrderStatus.AT_LAUNDRY, actor=actor, note=note, received_at=now)
-    counted = sum(item.counted_quantity for item in order.items.all())
-    notify_customer("received", order, count=counted)
+    order.save()
 
-    if not has_more:
-        recalculate(order)
-        settle_balance(order, "Fewer items were counted")
-        return order
 
-    items = order.items.all()
-    new_items = sum(item.counted_quantity * item.unit_amount for item in items)
-    new_total = new_items + order.express_charge + order.delivery_total
-    Adjustment.objects.create(order=order, old_total=old_total, new_total=new_total, note=note)
-    answer_by = hours_from_now(PlatformSettings.load().customer_answer_hours)
-    set_status(order, OrderStatus.AWAITING_APPROVAL, actor=actor, answer_by=answer_by)
-    notify_customer(
-        "price_change",
+@transaction.atomic
+def count_order(order, *, counts, extras, note, actor, by_admin=False):
+    """
+    The laundry counts the clothes: on arrival, when the customer asks for a recount, or to
+    correct its own mistake before washing. When both sides still disagree, Simame counts.
+    """
+    order = lock_order(order.pk)
+    if by_admin:
+        require_status(order, OrderStatus.DISPUTED)
+    else:
+        require_status(
+            order,
+            OrderStatus.CONFIRMED,
+            OrderStatus.AWAITING_APPROVAL,
+            OrderStatus.RECOUNT,
+            OrderStatus.AT_LAUNDRY,
+        )
+        if order.is_count_final:
+            raise BusinessRuleError("Simame already decided this count.", "count_final")
+    if not sum(counts.values()) + sum(extra["quantity"] for extra in extras):
+        raise BusinessRuleError("Count at least one item.", "nothing_counted")
+    photos = order.photos.filter(stage=PhotoStage.RECEIVED)
+    if order.status == OrderStatus.RECOUNT:
+        photos = photos.filter(created_at__gt=order.counts.last().created_at)
+    if not by_admin and not photos.exists():
+        raise BusinessRuleError("Add a new photo of the clothes first.", "photo_required")
+
+    if order.status == OrderStatus.CONFIRMED:
+        _receive(order, actor=actor)
+    order.is_count_final = by_admin
+    order.is_unwashed = False
+    order.save()
+    count = _store_count(order, counts, extras, note=note, actor=actor)
+    _ask_customer(
         order,
-        amount=format_money(new_total, order.currency),
-        answer_by=f"{timezone.localtime(answer_by, ZoneInfo(order.city.timezone)):%d %b %H:%M}",
+        actor=actor,
+        message="count_decided" if by_admin else "check_count",
+        count=count.item_count,
+        entered=sum(item.quantity for item in order.items.all()),
+        amount=format_money(amount_due(order), order.currency),
     )
     return order
 
 
-def _close_adjustment(order, status):
-    order.adjustments.filter(
-        status__in=(AdjustmentStatus.PENDING, AdjustmentStatus.APPROVED)
-    ).update(status=status, answered_at=timezone.now())
-
-
-def wash_paid_items_only(order, status, *, actor=None, note=""):
-    _close_adjustment(order, status)
-    for item in order.items.all():
-        item.billed_quantity = min(item.counted_quantity, item.quantity)
-        item.save()
-    recalculate(order)
-    set_status(order, OrderStatus.AT_LAUNDRY, actor=actor, answer_by=None, note=note)
-    settle_balance(order, "Only the paid items are washed")
+@transaction.atomic
+def dispute_count(order, *, reason, actor):
+    """Ask for a recount. After the allowed recounts, an administrator decides."""
+    order = lock_order(order.pk)
+    require_status(order, OrderStatus.AWAITING_APPROVAL)
+    if order.is_count_final:
+        raise BusinessRuleError(
+            "Simame already checked this count. Pay, choose items, or take your clothes back.",
+            "count_final",
+        )
+    limits = PlatformSettings.load()
+    if order.recounts >= limits.max_recounts:
+        set_status(order, OrderStatus.DISPUTED, actor=actor, note=reason, answer_by=None)
+        return order
+    order.recounts += 1
+    set_status(
+        order,
+        OrderStatus.RECOUNT,
+        actor=actor,
+        note=reason,
+        answer_by=hours_from_now(limits.claim_response_hours),
+    )
+    notify_laundry("recount", order)
+    return order
 
 
 @transaction.atomic
-def answer_adjustment(order, *, is_accepted, actor):
+def choose_items(order, quantities, *, actor):
+    """Wash only some of what was counted. The rest comes back unwashed."""
     order = lock_order(order.pk)
     require_status(order, OrderStatus.AWAITING_APPROVAL)
-    if not is_accepted:
-        wash_paid_items_only(
-            order, AdjustmentStatus.REJECTED, actor=actor, note="Extra items refused"
-        )
-        return order
-    _close_adjustment(order, AdjustmentStatus.APPROVED)
     for item in order.items.all():
-        item.billed_quantity = item.counted_quantity
+        item.billed_quantity = min(quantities.get(item.pk, 0), item.counted_quantity)
         item.save()
+    if not any(item.billed_quantity for item in order.items.all()):
+        raise BusinessRuleError("Choose at least one item to wash.", "nothing_chosen")
+    order.is_unwashed = False
+    order.save()
+    set_express_charge(order)
     recalculate(order)
     if not amount_due(order):
-        set_status(order, OrderStatus.AT_LAUNDRY, actor=actor, answer_by=None)
-        settle_balance(order, "Fewer items were counted")
+        _count_agreed(order, actor=actor)
     return order
+
+
+def _collect_instead(order):
+    """The customer comes for the clothes, so no rider brings them back."""
+    back = order.handover(Direction.RETURN)
+    back.method, back.fee, back.charged = HandoverMethod.SELF_SERVICE, 0, 0
+    back.save()
+
+
+def _wash_nothing(order):
+    order.items.update(billed_quantity=0)
+    order.is_unwashed = True
+    order.save()
+    set_express_charge(order)
+    recalculate(order)
+
+
+@transaction.atomic
+def take_back(order, *, by_self, actor):
+    """The customer wants everything back unwashed. Only trips are charged."""
+    order = lock_order(order.pk)
+    require_status(order, OrderStatus.AWAITING_APPROVAL)
+    if by_self:
+        _collect_instead(order)
+    _wash_nothing(order)
+    if not amount_due(order):
+        _send_back(order, actor=actor)
+    return order
+
+
+def _send_back(order, *, actor=None, note="Returned unwashed"):
+    settle_balance(order, "Nothing was washed")
+    notify_customer("unwashed", order)
+    _make_ready(order, actor=actor, note=note)
+
+
+def no_answer_to_count(order):
+    """Keep what was already paid for. If nothing was, the clothes go back unwashed."""
+    if order.agreed_at:
+        for item in order.items.all():
+            item.billed_quantity = min(item.agreed_quantity or 0, item.counted_quantity)
+            item.save()
+        recalculate(order)
+        _count_agreed(order)
+        return
+    # Nobody will pay for the laundry's own trips now, so they are not charged.
+    order.handovers.filter(method=HandoverMethod.PARTNER_RIDER).update(charged=0)
+    if order.handover(Direction.RETURN).method == HandoverMethod.PARTNER_RIDER:
+        _collect_instead(order)
+    _wash_nothing(order)
+    _send_back(order, note="No answer in time")
+
+
+# --- Washing
 
 
 @transaction.atomic
@@ -390,15 +537,20 @@ def change_ready_date(order, *, actor, expected_ready_at, reason):
     if expected_ready_at <= timezone.now():
         raise BusinessRuleError("Choose a time in the future.", "past_date")
     set_status(order, order.status, actor=actor, note=reason, expected_ready_at=expected_ready_at)
-    local = timezone.localtime(expected_ready_at, ZoneInfo(order.city.timezone))
-    notify_customer("new_ready_date", order, ready_at=f"{local:%d %b %H:%M}")
+    notify_customer("new_ready_date", order, ready_at=local_time(order, expected_ready_at))
 
 
 @transaction.atomic
 def mark_ready(order, *, actor):
     order = lock_order(order.pk)
     require_status(order, OrderStatus.PROCESSING)
-    set_status(order, OrderStatus.READY, actor=actor, ready_at=timezone.now())
+    _make_ready(order, actor=actor)
+
+
+def _make_ready(order, *, actor, note=""):
+    set_status(
+        order, OrderStatus.READY, actor=actor, note=note, ready_at=timezone.now(), answer_by=None
+    )
     if order.handover(Direction.RETURN).is_self_service:
         send_collection_code(order)
     else:

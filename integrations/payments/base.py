@@ -17,6 +17,22 @@ class Charge:
 
 
 @dataclass(frozen=True)
+class Network:
+    """A bank or mobile money company that a laundry can be paid through."""
+
+    code: str
+    name: str
+
+
+@dataclass(frozen=True)
+class Split:
+    """Send part of a payment straight to a laundry. Simame keeps `platform_amount`."""
+
+    account: str
+    platform_amount: int
+
+
+@dataclass(frozen=True)
 class WebhookNotice:
     """What a notification is about. It is only a hint: payments are always checked again."""
 
@@ -32,8 +48,16 @@ class PaymentProvider(ABC):
     takes_real_money = True
 
     @abstractmethod
-    def start(self, *, reference, amount, currency, email, return_url) -> str:
-        """Return the address of the checkout page."""
+    def start(self, *, reference, amount, currency, email, return_url, split=None) -> str:
+        """Return the address of the checkout page. `split` is a Split or None."""
+
+    @abstractmethod
+    def networks(self, currency) -> list[Network]:
+        """Where a laundry can receive money in this currency."""
+
+    @abstractmethod
+    def save_split_account(self, *, existing, name, network_code, number, platform_percent) -> str:
+        """Create or update a laundry's account with the payment company and return its code."""
 
     @abstractmethod
     def check(self, reference) -> Charge:

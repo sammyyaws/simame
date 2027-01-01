@@ -3,6 +3,7 @@ from rest_framework import serializers
 from apps.accounts.fields import PhoneField
 from apps.catalogue.models import GarmentType, Service
 from apps.catalogue.serializers import BranchPriceSerializer
+from apps.orders.models import Order
 from common.private_files import private_file_url
 from common.uploads import DOCUMENT_SIGNATURES, upload_rules, validate_document, validate_photo
 from common.validators import first_duplicate
@@ -168,7 +169,15 @@ class PartnerSerializer(serializers.ModelSerializer):
             "document_rules",
             "missing_steps",
         ]
-        read_only_fields = ["status", "status_reason", "submitted_at", "decided_at"]
+        read_only_fields = [
+            "payout_network",
+            "payout_number",
+            "payout_name",
+            "status",
+            "status_reason",
+            "submitted_at",
+            "decided_at",
+        ]
 
     def validate_country(self, country):
         changed = self.instance is not None and self.instance.country_id != country.pk
@@ -220,6 +229,8 @@ class AdminPartnerSerializer(PartnerSerializer):
     owner_name = serializers.CharField(source="owner.full_name", read_only=True)
     owner_phone = serializers.CharField(source="owner.phone", read_only=True)
     branches = AdminBranchSerializer(many=True, read_only=True)
+    order_count = serializers.SerializerMethodField()
+    questioned_counts = serializers.SerializerMethodField()
     available_decisions = serializers.SerializerMethodField()
 
     class Meta(PartnerSerializer.Meta):
@@ -228,8 +239,20 @@ class AdminPartnerSerializer(PartnerSerializer):
             "owner_name",
             "owner_phone",
             "branches",
+            "order_count",
+            "questioned_counts",
             "available_decisions",
         ]
+
+    def _counted_orders(self, partner):
+        return Order.objects.filter(branch__partner=partner, received_at__isnull=False)
+
+    def get_order_count(self, partner) -> int:
+        return self._counted_orders(partner).count()
+
+    def get_questioned_counts(self, partner) -> int:
+        """Orders where the customer did not agree with this laundry's count."""
+        return self._counted_orders(partner).filter(recounts__gt=0).count()
 
     def get_available_decisions(self, partner) -> list[dict]:
         return available_decisions(partner)

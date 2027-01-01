@@ -35,6 +35,7 @@ class PaymentSerializer(serializers.ModelSerializer):
             "reference",
             "status",
             "amount",
+            "laundry_amount",
             "currency",
             "checkout_url",
             "paid_at",
@@ -119,3 +120,16 @@ class EarningSerializer(serializers.ModelSerializer):
 class SandboxSerializer(serializers.Serializer):
     reference = serializers.CharField(max_length=40)
     is_paid = serializers.BooleanField()
+
+
+class NetworkSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    name = serializers.CharField()
+
+
+class PaymentAccountSerializer(serializers.Serializer):
+    network = serializers.CharField(max_length=40)
+    number = serializers.RegexField(
+        r"^\d{6,20}$", error_messages={"invalid": "Enter the number using digits only."}
+    )
+    name = serializers.CharField(max_length=120)

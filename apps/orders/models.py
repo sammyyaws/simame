@@ -18,8 +18,10 @@ class OrderStatus(models.TextChoices):
     AWAITING_PAYMENT = "awaiting_payment", "Awaiting payment"
     CONFIRMED = "confirmed", "Confirmed"
     CHOOSING_LAUNDRY = "choosing_laundry", "Customer is choosing another laundry"
-    AT_LAUNDRY = "at_laundry", "At laundry"
-    AWAITING_APPROVAL = "awaiting_approval", "Awaiting customer approval"
+    AT_LAUNDRY = "at_laundry", "Paid, waiting to be washed"
+    AWAITING_APPROVAL = "awaiting_approval", "Customer checks the count and pays"
+    RECOUNT = "recount", "Laundry counts again"
+    DISPUTED = "disputed", "Simame decides the count"
     PROCESSING = "processing", "Processing"
     READY = "ready", "Ready"
     COMPLETED = "completed", "Completed"
@@ -32,6 +34,8 @@ NOT_BOOKED = (OrderStatus.CHOOSING_LAUNDRY, OrderStatus.CANCELLED)
 WITH_LAUNDRY = (
     OrderStatus.AT_LAUNDRY,
     OrderStatus.AWAITING_APPROVAL,
+    OrderStatus.RECOUNT,
+    OrderStatus.DISPUTED,
     OrderStatus.PROCESSING,
     OrderStatus.READY,
 )
@@ -87,12 +91,16 @@ class Order(Booking):
     answer_by = models.DateTimeField(null=True)  # Payment, or a choice, is due by then.
     confirmed_at = models.DateTimeField(null=True)
     received_at = models.DateTimeField(null=True)
+    agreed_at = models.DateTimeField(null=True)  # The count was accepted and paid for.
     processing_at = models.DateTimeField(null=True)
     expected_ready_at = models.DateTimeField(null=True)
     promised_ready_at = models.DateTimeField(null=True)  # The first date the customer was given.
     ready_at = models.DateTimeField(null=True)
     finished_at = models.DateTimeField(null=True)  # Delivered or collected.
     completed_at = models.DateTimeField(null=True)
+    recounts = models.PositiveSmallIntegerField(default=0)
+    is_count_final = models.BooleanField(default=False)  # Decided by Simame.
+    is_unwashed = models.BooleanField(default=False)  # The customer takes everything back.
     reminders_sent = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
@@ -120,8 +128,9 @@ class Order(Booking):
 
 class OrderItem(BaseModel):
     """
-    One garment and service. `quantity` is what the customer ordered and never changes;
-    `billed_quantity` is what they pay for after counting.
+    One garment and service. `quantity` is the customer's own estimate and never changes.
+    `counted_quantity` is the laundry's count, `billed_quantity` is what will be washed and
+    charged, and `agreed_quantity` is what has been paid for.
     """
 
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
@@ -133,6 +142,7 @@ class OrderItem(BaseModel):
     quantity = models.PositiveSmallIntegerField()
     counted_quantity = models.PositiveSmallIntegerField(null=True)
     billed_quantity = models.PositiveSmallIntegerField()
+    agreed_quantity = models.PositiveSmallIntegerField(null=True)
 
     class Meta:
         default_related_name = "order_items"
@@ -167,30 +177,21 @@ class OrderEvent(BaseModel):
         return f"{self.record}: {self.old_status} to {self.new_status}"
 
 
-class AdjustmentStatus(models.TextChoices):
-    PENDING = "pending", "Waiting for the customer"
-    APPROVED = "approved", "Approved"
-    REJECTED = "rejected", "Rejected"
-    EXPIRED = "expired", "No answer"
+class OrderCount(BaseModel):
+    """Every count is kept, so a disagreement can be checked later."""
 
-
-class Adjustment(BaseModel):
-    """A higher price after counting. Nothing extra is charged without the customer's yes."""
-
-    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="adjustments")
-    status = models.CharField(
-        max_length=12, choices=AdjustmentStatus.choices, default=AdjustmentStatus.PENDING
-    )
-    old_total = models.PositiveIntegerField()
-    new_total = models.PositiveIntegerField()
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="counts")
+    items = models.JSONField()  # [{"name": str, "quantity": int}]
+    item_count = models.PositiveSmallIntegerField()
+    total = models.PositiveIntegerField()
     note = models.TextField(blank=True)
-    answered_at = models.DateTimeField(null=True)
+    counted_by = models.CharField(max_length=120)
 
     class Meta:
-        ordering = ["-created_at"]
+        ordering = ["created_at"]
 
     def __str__(self):
-        return f"{self.order}: {self.old_total} to {self.new_total}"
+        return f"{self.order}: {self.item_count} items"
 
 
 class PhotoStage(models.TextChoices):

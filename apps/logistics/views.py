@@ -1,4 +1,6 @@
 from django.db import transaction
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
@@ -81,6 +83,7 @@ def trip_details(trip):
 class TripView(TripLinkMixin, GenericAPIView):
     serializer_class = TripActionSerializer
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, token):
         return Response(trip_details(self.get_trip()))
 
@@ -88,6 +91,7 @@ class TripView(TripLinkMixin, GenericAPIView):
 class TripStatusView(TripLinkMixin, GenericAPIView):
     serializer_class = TripActionSerializer
 
+    @extend_schema(request=TripActionSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request, token):
         values = dict(self.read(TripActionSerializer))
         trip = trip_action(self.get_trip(), values.pop("action"), **values)
@@ -100,6 +104,7 @@ class TripPhotoView(TripLinkMixin, GenericAPIView):
     parser_classes = [MultiPartParser]
     serializer_class = PhotoUploadSerializer
 
+    @extend_schema(request=PhotoUploadSerializer, responses={201: OrderPhotoSerializer})
     def post(self, request, token):
         trip = self.get_trip()
         stage = next(
@@ -123,6 +128,7 @@ class RiderViewSet(AuditedModelMixin, InputMixin, viewsets.ModelViewSet):
         # File links change every time, so they would fill the audit log with noise.
         return {k: v for k, v in super()._snapshot(instance).items() if k != "files"}
 
+    @extend_schema(request=RiderFileSerializer)
     @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
     def files(self, request, pk=None):
         rider, values = self.get_object(), self.read(RiderFileSerializer)
@@ -130,6 +136,7 @@ class RiderViewSet(AuditedModelMixin, InputMixin, viewsets.ModelViewSet):
         rider.save()
         return Response(self.get_serializer(rider).data)
 
+    @extend_schema(request=RiderStatusSerializer)
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def status(self, request, pk=None):
@@ -193,6 +200,7 @@ class AssignRiderView(InputMixin, GenericAPIView):
     permission_classes = [IsAdministrator]
     serializer_class = AssignSerializer
 
+    @extend_schema(request=AssignSerializer, responses={201: TripSerializer})
     def post(self, request, pk):
         handover = get_object_or_404(Handover, pk=pk)
         trip = assign_rider(handover, self.read(AssignSerializer)["rider"], actor=request.user)

@@ -11,6 +11,7 @@ from apps.orders.history import (
     set_handover_status,
 )
 from apps.orders.models import HandoverMethod, OrderStatus, PhotoStage
+from apps.payments.services import amount_due
 from apps.support.notifications import notify, notify_customer
 from common.codes import hash_secret, random_digits, secret_matches
 from common.exceptions import BusinessRuleError
@@ -119,7 +120,9 @@ def advance(handover, action, *, item_count=None, seal_tag="", reason="", **who)
         if is_inbound:
             notify_customer("rider_to_customer", order)
     elif action == "collect":
-        set_handover_status(handover, HandoverStatus.IN_TRANSIT, in_transit_at=now, **who)
+        set_handover_status(
+            handover, HandoverStatus.IN_TRANSIT, in_transit_at=now, item_count=item_count, **who
+        )
         if not is_inbound:
             notify_customer("rider_returning", order)
     elif is_inbound:
@@ -127,6 +130,19 @@ def advance(handover, action, *, item_count=None, seal_tag="", reason="", **who)
         record_event(order, handover.direction, handover.status, handover.status, **who)
     else:
         finish_order(order, handover, **who)
+
+
+@transaction.atomic
+def confirm_rider_count(order, *, actor):
+    """The customer agrees, at the door, with the number of items the rider counted."""
+    order = lock_order(order.pk)
+    handover = order.handover(Direction.INBOUND)
+    handover.order = order
+    if handover.status != HandoverStatus.IN_TRANSIT or handover.count_confirmed_at:
+        raise BusinessRuleError("There is no rider count to confirm.", "nothing_to_confirm")
+    handover.count_confirmed_at = timezone.now()
+    handover.save(update_fields=["count_confirmed_at", "updated_at"])
+    record_event(order, handover.direction, handover.status, "count_confirmed", actor=actor)
 
 
 @transaction.atomic
@@ -272,12 +288,17 @@ def retry_handover(order, direction, *, actor, by_self=False, is_charged=True):
         set_handover_status(handover, HandoverStatus.SCHEDULED, actor=actor)
         return order
     handover.charged += handover.fee
+    handover.save()
+    recalculate(order)
+    if not amount_due(order):
+        # A laundry's own trip before counting is paid together with the washing.
+        set_handover_status(handover, HandoverStatus.SCHEDULED, actor=actor)
+        return order
     handover.retry_pay_by = order.answer_by = hours_from_now(
         PlatformSettings.load().customer_answer_hours
     )
     handover.save()
     order.save(update_fields=["answer_by", "updated_at"])
-    recalculate(order)
     return order
 
 
@@ -355,7 +376,7 @@ def new_collection_code(order):
     return send_collection_code(order)
 
 
-def collect_with_code(order, code, *, actor):
+def collect_with_code(order, code, *, item_count, actor):
     """Attempts always count, even when the code is wrong."""
     with transaction.atomic():
         order = lock_order(order.pk)
@@ -375,7 +396,7 @@ def collect_with_code(order, code, *, actor):
                 stored.used_at = timezone.now()
             stored.save()
         if is_right:
-            finish_order(order, handover, actor=actor)
+            finish_order(order, handover, actor=actor, item_count=item_count)
     if not is_right:
         raise BusinessRuleError(
             "That code is wrong or has expired. Ask the customer for a new code.", "code_rejected"

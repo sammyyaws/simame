@@ -2,6 +2,8 @@
 
 from django.db.models import Avg, Count, Min
 from django.http import FileResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 from rest_framework.generics import GenericAPIView, get_object_or_404
@@ -93,6 +95,11 @@ class BranchSearchView(GenericAPIView):
     permission_classes = [AllowAny]
     serializer_class = PlaceFilterSerializer
 
+    @extend_schema(
+        operation_id="branches_search",
+        parameters=[PlaceFilterSerializer],
+        responses=OpenApiTypes.OBJECT,
+    )
     def get(self, request):
         serializer = PlaceFilterSerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
@@ -115,6 +122,7 @@ class BranchSearchView(GenericAPIView):
 class BranchDetailView(APIView):
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, pk):
         branch = get_object_or_404(bookable_branches(), pk=pk)
         customer = request.user if request.user.is_authenticated else None
@@ -144,6 +152,7 @@ class BranchDetailView(APIView):
 class BranchDirectionsView(APIView):
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, pk):
         return Response(place_details(get_object_or_404(bookable_branches(), pk=pk)))
 
@@ -154,6 +163,7 @@ class BranchPhotoView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=OpenApiTypes.BINARY)
     def get(self, request, pk):
         branch = get_object_or_404(Branch, pk=pk)
         if not branch.photo or not branch.photo.storage.exists(branch.photo.name):

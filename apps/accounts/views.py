@@ -2,6 +2,8 @@ from django.conf import settings
 from django.contrib.auth import login, logout
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.generics import UpdateAPIView
 from rest_framework.permissions import AllowAny
@@ -32,6 +34,7 @@ class LoginCodeView(APIView):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "login_code"
 
+    @extend_schema(request=LoginCodeRequestSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         serializer = LoginCodeRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -57,9 +60,11 @@ class SessionView(APIView):
     def get_throttles(self):
         return [ScopedRateThrottle()] if self.request.method == "POST" else []
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         return Response(session_payload(request.user))
 
+    @extend_schema(request=LoginCodeVerifySerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         serializer = LoginCodeVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -67,6 +72,7 @@ class SessionView(APIView):
         login(request, user, backend=settings.AUTHENTICATION_BACKENDS[0])
         return Response(session_payload(user))
 
+    @extend_schema(responses={204: None})
     def delete(self, request):
         logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -83,9 +89,10 @@ class MeView(UpdateAPIView):
 class AddressViewSet(viewsets.ModelViewSet):
     pagination_class = None
     serializer_class = AddressSerializer
+    queryset = Address.objects.all()
 
     def get_queryset(self):
-        return Address.objects.filter(user=self.request.user)
+        return super().get_queryset().filter(user=self.request.user.pk)
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -96,10 +103,12 @@ class AdministratorView(InputMixin, APIView):
 
     permission_classes = [IsSuperAdministrator]
 
+    @extend_schema(responses=UserSerializer(many=True))
     def get(self, request):
         team = User.objects.filter(roles__code__in=IsAdministrator.roles).distinct()
         return Response(UserSerializer(team.prefetch_related("roles"), many=True).data)
 
+    @extend_schema(request=AdministratorSerializer, responses=UserSerializer(many=True))
     def post(self, request):
         set_administrator(**self.read(AdministratorSerializer), actor=request.user)
         return self.get(request)

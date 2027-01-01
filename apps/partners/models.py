@@ -48,6 +48,10 @@ class PartnerStatus(models.TextChoices):
 
 
 class Partner(PayoutDetails, BaseModel):
+    # The account the payment company sends this laundry's share to.
+    split_account = models.CharField(max_length=60, blank=True)
+    split_provider = models.CharField(max_length=40, blank=True)
+
     EDITABLE_STATUSES = (PartnerStatus.DRAFT, PartnerStatus.REJECTED)
 
     owner = models.OneToOneField(
@@ -71,7 +75,7 @@ class Partner(PayoutDetails, BaseModel):
         return self.name
 
     @property
-    def is_editable(self):
+    def is_editable(self) -> bool:
         """Details and documents are frozen once an administrator starts relying on them."""
         return self.status in self.EDITABLE_STATUSES
 
@@ -155,7 +159,7 @@ class Branch(BaseModel):
         return local_now(self.city.timezone).date()
 
     @property
-    def has_photo(self):
+    def has_photo(self) -> bool:
         return bool(self.photo)
 
     @property

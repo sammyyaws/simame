@@ -34,7 +34,13 @@ def test_application_lists_what_is_missing(sign_in, city):
     assert client.get(f"{API}/partner/profile/").data == {"partner": None}
     data = {"name": "Adom", "phone": "0201234567", "country": str(city.region.country_id)}
     partner = client.post(f"{API}/partner/profile/", data).data["partner"]
-    assert partner["missing_steps"] == ["documents", "branches", "schedule", "prices"]
+    assert partner["missing_steps"] == [
+        "documents",
+        "branches",
+        "schedule",
+        "payment_account",
+        "prices",
+    ]
     assert client.post(f"{API}/partner/submit/").data["error"]["code"] == "application_incomplete"
     assert client.post(f"{API}/partner/profile/", data).data["error"]["code"] == "partner_exists"
 
@@ -46,7 +52,7 @@ def test_approval_gives_the_partner_role(partner_client, admin):
     assert [d["decision"] for d in response.data["available_decisions"]] == ["suspend"]
     assert Partner.objects.get().owner.has_role("partner")
     actions = set(AuditLog.objects.values_list("action", flat=True))
-    assert actions == {"partner.submitted", "partner.approve"}
+    assert actions == {"partner.payment_account", "partner.submitted", "partner.approve"}
 
 
 def test_rejection_needs_a_reason_and_allows_another_try(partner_client, admin):

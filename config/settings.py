@@ -117,7 +117,24 @@ REST_FRAMEWORK = {
 API_PAGE_SIZE = env.int("API_PAGE_SIZE", default=20)
 API_MAX_PAGE_SIZE = env.int("API_MAX_PAGE_SIZE", default=100)
 
-SPECTACULAR_SETTINGS = {"TITLE": "Simame API", "VERSION": "1.0.0"}
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Simame API",
+    "DESCRIPTION": "Customers, laundries, riders and administrators. Guides are in docs/.",
+    "VERSION": "1.0.0",
+    "ENUM_NAME_OVERRIDES": {
+        "PartnerStatusEnum": "apps.partners.models.PartnerStatus",
+        "OrderStatusEnum": "apps.orders.models.OrderStatus",
+        "HandoverStatusEnum": "apps.logistics.models.HandoverStatus",
+        "RiderStatusEnum": "apps.logistics.models.RiderStatus",
+        "TripStatusEnum": "apps.logistics.models.TripStatus",
+        "PaymentStatusEnum": "apps.payments.models.PaymentStatus",
+        "RefundStatusEnum": "apps.payments.models.RefundStatus",
+        "RefundKindEnum": "apps.payments.models.RefundKind",
+        "PayoutStatusEnum": "apps.payments.models.PayoutStatus",
+        "ClaimStatusEnum": "apps.support.models.ClaimStatus",
+        "ClaimKindEnum": "apps.support.models.ClaimKind",
+    },
+}
 API_DOCS_ENABLED = env.bool("API_DOCS_ENABLED", default=DEBUG)
 
 # --- Sign-in codes ------------------------------------------------------------------
@@ -148,7 +165,8 @@ PAYMENT_EMAIL_DOMAIN = env("PAYMENT_EMAIL_DOMAIN", default="customers.invalid")
 PAYSTACK_URL = env("PAYSTACK_URL", default="https://api.paystack.co")
 PAYSTACK_SECRET_KEY = env("PAYSTACK_SECRET_KEY", default="")
 PAYSTACK_WEBHOOK_SECRET = env("PAYSTACK_WEBHOOK_SECRET", default="")
-SANDBOX_FEE_PERCENT = env.float("SANDBOX_FEE_PERCENT", default=1.95)
+# Kept back from a laundry's share when the commission is too small to cover the fee.
+PAYMENT_FEE_PERCENT = env.float("PAYMENT_FEE_PERCENT", default=1.95)
 
 # --- Orders ---------------------------------------------------------------------------
 

@@ -1,5 +1,7 @@
 from django.conf import settings
 from django.db.models import Q
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
@@ -8,6 +10,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsAdministrator
 from apps.logistics.views import DispatchView
+from apps.orders.models import Order, OrderStatus
 from apps.orders.tasks import uncollected
 from apps.partners.models import Partner, PartnerStatus
 from apps.payments.models import Payout, PayoutStatus, Refund, RefundStatus
@@ -39,6 +42,7 @@ class ClaimViewSet(InputMixin, viewsets.ReadOnlyModelViewSet):
             .filter(Q(order__customer=user) | Q(order__branch__partner__owner=user))
         )
 
+    @extend_schema(request=MessageSerializer)
     @action(detail=True, methods=["post"])
     def messages(self, request, pk=None):
         claim = self.get_object()
@@ -46,6 +50,7 @@ class ClaimViewSet(InputMixin, viewsets.ReadOnlyModelViewSet):
         claims.add_message(claim, actor=request.user, role=role, **self.read(MessageSerializer))
         return Response(ClaimSerializer(self.get_object()).data)
 
+    @extend_schema(request=None)
     @action(detail=True, methods=["post"])
     def withdraw(self, request, pk=None):
         own = self.get_queryset().filter(order__customer=request.user)
@@ -61,11 +66,13 @@ class AdminClaimViewSet(InputMixin, viewsets.ReadOnlyModelViewSet):
         "rider", "order__branch__partner", "order__branch__city__pricing"
     ).prefetch_related("messages")
 
+    @extend_schema(request=QuestionSerializer)
     @action(detail=True, methods=["post"])
     def ask(self, request, pk=None):
         claims.ask(self.get_object(), actor=request.user, **self.read(QuestionSerializer))
         return Response(self.get_serializer(self.get_object()).data)
 
+    @extend_schema(request=ClaimDecisionSerializer)
     @action(detail=True, methods=["post"])
     def decision(self, request, pk=None):
         values = self.read(ClaimDecisionSerializer)
@@ -79,6 +86,7 @@ class WorkloadView(APIView):
 
     permission_classes = [IsAdministrator]
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         return Response(
             {
@@ -86,6 +94,7 @@ class WorkloadView(APIView):
                 "dispatch": DispatchView.queryset.filter(
                     status__in=("scheduled", "failed")
                 ).count(),
+                "disputes": Order.objects.filter(status=OrderStatus.DISPUTED).count(),
                 "claims": Claim.objects.filter(status__in=OPEN_CLAIM).count(),
                 "refunds": Refund.objects.filter(status=RefundStatus.FAILED).count(),
                 "payouts": Payout.objects.filter(status=PayoutStatus.PENDING).count(),

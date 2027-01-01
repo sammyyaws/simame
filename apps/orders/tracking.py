@@ -20,7 +20,9 @@ def timeline(order):
             ("rider_to_customer", inbound.started_at),
             ("to_laundry", inbound.in_transit_at),
         ]
-    steps += [("received", order.received_at), ("washing", order.processing_at)]
+    steps.append(("received", order.received_at))
+    if not order.is_unwashed:
+        steps += [("paid", order.agreed_at), ("washing", order.processing_at)]
     if back.is_self_service:
         steps += [("ready_for_collection", order.ready_at), ("collected", order.finished_at)]
     else:

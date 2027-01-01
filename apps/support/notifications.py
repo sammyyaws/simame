@@ -13,15 +13,12 @@ from .models import Notification, NotificationStatus
 logger = logging.getLogger(__name__)
 
 
-def notify(kind, phone, *, order, **values):
+def notify(kind, phone, *, order=None, **values):
     """Record a message and send it once the current transaction is safely stored."""
-    values = {
-        "app": settings.SMS_SENDER_NAME,
-        "code": order.code,
-        "laundry": order.branch.name,
-        "link": order_link(order),
-        **values,
-    }
+    about = {}
+    if order:
+        about = {"code": order.code, "laundry": order.branch.name, "link": order_link(order)}
+    values = {"app": settings.SMS_SENDER_NAME, **about, **values}
     template = MESSAGES[kind]
     hidden = {name: "[hidden]" for name in SECRET_VALUES & values.keys()}
     notification = Notification.objects.create(

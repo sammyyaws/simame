@@ -6,7 +6,7 @@ from apps.accounts.fields import PhoneField
 from apps.logistics.models import Direction, Handover
 from apps.logistics.services import NEXT_ACTION, can_move
 from apps.partners.places import place_details
-from apps.payments.services import amount_due
+from apps.payments.services import amount_due, earning_shares
 from apps.support.claims import can_report, compensation_limit
 from apps.support.serializers import ClaimSerializer, ReviewSerializer
 from common.models import PlatformSettings
@@ -15,9 +15,9 @@ from common.uploads import validate_photo
 from common.validators import LATITUDE, LONGITUDE
 
 from .models import (
-    Adjustment,
     HandoverMethod,
     Order,
+    OrderCount,
     OrderEvent,
     OrderItem,
     OrderPhoto,
@@ -79,8 +79,8 @@ class OptionalReasonSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=500, allow_blank=True, default="")
 
 
-class AnswerSerializer(serializers.Serializer):
-    is_accepted = serializers.BooleanField()
+class TakeBackSerializer(serializers.Serializer):
+    by_self = serializers.BooleanField(default=False)
 
 
 class RetrySerializer(serializers.Serializer):
@@ -97,7 +97,11 @@ class CountSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(min_value=0, max_value=500)
 
 
-class ReceiveSerializer(serializers.Serializer):
+class ChooseItemsSerializer(serializers.Serializer):
+    items = CountSerializer(many=True, allow_empty=False)
+
+
+class CountOrderSerializer(serializers.Serializer):
     counts = CountSerializer(many=True)
     extras = LineSerializer(many=True, default=list)
     note = serializers.CharField(max_length=500, allow_blank=True, default="")
@@ -116,6 +120,7 @@ class ReadyDateSerializer(ReasonSerializer):
 
 class CollectionCodeSerializer(serializers.Serializer):
     code = serializers.CharField(max_length=12)
+    item_count = serializers.IntegerField(min_value=1, max_value=500)
 
 
 class PartnerTripSerializer(serializers.Serializer):
@@ -152,6 +157,8 @@ class StagePhotoUploadSerializer(PhotoUploadSerializer):
 
 
 class QuoteSerializer(serializers.ModelSerializer):
+    due_now = serializers.SerializerMethodField()
+
     class Meta:
         model = Quote
         fields = [
@@ -166,8 +173,17 @@ class QuoteSerializer(serializers.ModelSerializer):
             "express_charge",
             "delivery_total",
             "total",
+            "due_now",
             "expires_at",
         ]
+
+    def get_due_now(self, quote) -> int:
+        """Trips by a Simame rider. The rest is paid after counting."""
+        return sum(
+            handover["fee"]
+            for handover in quote.handovers.values()
+            if handover["method"] == HandoverMethod.SIMAME_RIDER
+        )
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -186,10 +202,10 @@ class OrderItemSerializer(serializers.ModelSerializer):
         ]
 
 
-class AdjustmentSerializer(serializers.ModelSerializer):
+class OrderCountSerializer(serializers.ModelSerializer):
     class Meta:
-        model = Adjustment
-        fields = ["id", "status", "old_total", "new_total", "note", "created_at", "answered_at"]
+        model = OrderCount
+        fields = ["id", "items", "item_count", "total", "note", "counted_by", "created_at"]
 
 
 class OrderPhotoSerializer(serializers.ModelSerializer):
@@ -225,6 +241,8 @@ class HandoverSerializer(serializers.ModelSerializer):
             "in_transit_at",
             "done_at",
             "failure_reason",
+            "item_count",
+            "count_confirmed_at",
             "retry_pay_by",
             "next_action",
         ]
@@ -277,7 +295,7 @@ class OrderSerializer(OrderSummarySerializer):
     branch = serializers.SerializerMethodField()
     items = OrderItemSerializer(many=True, read_only=True)
     handovers = HandoverSerializer(many=True, read_only=True)
-    adjustments = AdjustmentSerializer(many=True, read_only=True)
+    counts = OrderCountSerializer(many=True, read_only=True)
     photos = OrderPhotoSerializer(many=True, read_only=True)
     claims = ClaimSerializer(many=True, read_only=True)
     timeline = serializers.SerializerMethodField()
@@ -289,7 +307,7 @@ class OrderSerializer(OrderSummarySerializer):
             "status_reason",
             "items",
             "handovers",
-            "adjustments",
+            "counts",
             "photos",
             "claims",
             "timeline",
@@ -300,6 +318,10 @@ class OrderSerializer(OrderSummarySerializer):
             "answer_by",
             "confirmed_at",
             "received_at",
+            "agreed_at",
+            "recounts",
+            "is_count_final",
+            "is_unwashed",
             "ready_at",
             "promised_ready_at",
             "completed_at",
@@ -344,9 +366,14 @@ class CustomerOrderSerializer(OrderSerializer):
 class PartnerOrderSerializer(OrderSerializer):
     customer_phone = serializers.CharField(source="customer.phone", read_only=True)
     refuse_until = serializers.SerializerMethodField()
+    your_share = serializers.SerializerMethodField()
 
     class Meta(OrderSerializer.Meta):
-        fields = [*OrderSerializer.Meta.fields, "customer_phone", "refuse_until"]
+        fields = [*OrderSerializer.Meta.fields, "customer_phone", "refuse_until", "your_share"]
+
+    def get_your_share(self, order) -> int:
+        """What the laundry gets after commission. An estimate until the clothes are counted."""
+        return earning_shares(order)[0]
 
     def get_refuse_until(self, order) -> str | None:
         if order.status != "confirmed":

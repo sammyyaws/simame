@@ -29,6 +29,8 @@ class Payment(BaseModel):
     amount = models.PositiveIntegerField()
     currency = models.CharField(max_length=3)
     fee = models.PositiveIntegerField(default=0)
+    # Sent straight to the laundry by the payment company.
+    laundry_amount = models.PositiveIntegerField(default=0)
     checkout_url = models.URLField(max_length=500, blank=True)
     paid_at = models.DateTimeField(null=True)
 

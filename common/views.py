@@ -2,6 +2,8 @@ from pathlib import Path
 
 from django.db import connection
 from django.http import FileResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 from rest_framework.generics import RetrieveUpdateAPIView
@@ -21,6 +23,7 @@ class HealthView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
@@ -35,7 +38,7 @@ class PlatformSettingsSerializer(serializers.ModelSerializer):
             **{
                 field.name: {"min_value": 1}
                 for field in PlatformSettings._meta.fields
-                if field.name.endswith(("_hours", "_minutes", "_ahead"))
+                if field.name.endswith(("_hours", "_minutes", "_ahead", "_bookings"))
             },
             "payout_weekday": {"min_value": 0, "max_value": 6},
         }
@@ -56,6 +59,7 @@ class PrivateFileView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=OpenApiTypes.BINARY)
     def get(self, request, token):
         stored = open_private_file(token)
         if stored is None:

@@ -72,6 +72,8 @@ class Handover(BaseModel):
     in_transit_at = models.DateTimeField(null=True)
     done_at = models.DateTimeField(null=True)
     failure_reason = models.TextField(blank=True)
+    item_count = models.PositiveSmallIntegerField(null=True)  # Counted when it changed hands.
+    count_confirmed_at = models.DateTimeField(null=True)  # The customer agreed with it.
     retry_pay_by = models.DateTimeField(null=True)  # Set while a paid second trip is unpaid.
 
     class Meta:

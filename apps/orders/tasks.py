@@ -15,13 +15,19 @@ from common.models import PlatformSettings
 from common.time import hours_ago, local_datetime, local_now
 
 from .booking import opening_on
-from .history import lock_order
-from .models import AdjustmentStatus, HandoverMethod, Order, OrderStatus
-from .services import cancel_order, complete_order, require_status, wash_paid_items_only
+from .history import lock_order, set_status
+from .models import HandoverMethod, Order, OrderStatus
+from .services import cancel_order, complete_order, local_time, no_answer_to_count
 
 
 def _directions(order):
     return map_link(order.branch.latitude, order.branch.longitude)
+
+
+def _check_payments(order):
+    """A payment may have arrived without a notification."""
+    for payment in order.payments.filter(status="pending"):
+        confirm_payment(payment.reference)
 
 
 def unanswered_orders():
@@ -30,21 +36,40 @@ def unanswered_orders():
     for order in late.filter(
         status__in=(OrderStatus.AWAITING_PAYMENT, OrderStatus.CHOOSING_LAUNDRY)
     ):
-        for payment in order.payments.filter(status="pending"):
-            confirm_payment(payment.reference)
+        _check_payments(order)
         order.refresh_from_db()
         if order.answer_by:
             cancel_order(order, reason="No answer in time.")
 
 
-def unanswered_adjustments():
-    for order in Order.objects.filter(
-        answer_by__lt=timezone.now(), status=OrderStatus.AWAITING_APPROVAL
-    ):
+def unanswered_counts():
+    """Remind halfway; after that the clothes go back unwashed."""
+    now = timezone.now()
+    half = timedelta(hours=PlatformSettings.load().customer_answer_hours) / 2
+    waiting = Order.objects.filter(status=OrderStatus.AWAITING_APPROVAL).select_related(
+        "branch__city", "customer"
+    )
+    for order in waiting.filter(answer_by__gte=now, answer_by__lt=now + half):
+        sent = order.notifications
+        asked = sent.filter(kind__in=("check_count", "count_decided")).count()
+        if sent.filter(kind="count_reminder").count() < asked:
+            notify_customer("count_reminder", order, answer_by=local_time(order, order.answer_by))
+    for order in waiting.filter(answer_by__lt=now):
+        _check_payments(order)
         with transaction.atomic():
             locked = lock_order(order.pk)
-            require_status(locked, OrderStatus.AWAITING_APPROVAL)
-            wash_paid_items_only(locked, AdjustmentStatus.EXPIRED, note="No answer in time")
+            if locked.status == OrderStatus.AWAITING_APPROVAL:
+                no_answer_to_count(locked)
+
+
+def unanswered_recounts():
+    """The laundry did not count again, so an administrator decides."""
+    late = Order.objects.filter(status=OrderStatus.RECOUNT, answer_by__lt=timezone.now())
+    for order in late:
+        with transaction.atomic():
+            locked = lock_order(order.pk)
+            if locked.status == OrderStatus.RECOUNT:
+                set_status(locked, OrderStatus.DISPUTED, answer_by=None, note="No recount in time")
 
 
 def missed_drop_offs():

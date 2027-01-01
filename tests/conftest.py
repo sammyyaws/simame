@@ -95,6 +95,9 @@ def register(city, branch_data, pdf):
         }
         url = f"{API}/partner/branches/{branch}"
         assert client.put(f"{url}/schedule/", schedule, format="json").status_code == 200
+        account = {"network": "TEST1", "number": "0241234567", "name": name}
+        response = client.post(f"{API}/partner/payment-account/", account)
+        assert response.status_code == 200, response.data
         prices = {"prices": [price(500)]}
         assert client.put(f"{url}/prices/", prices, format="json").status_code == 200
         return branch

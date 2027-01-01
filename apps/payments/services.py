@@ -10,13 +10,13 @@ from django.utils import timezone
 
 from apps.logistics.models import Trip
 from apps.orders.history import lock_order, record_event
-from apps.orders.models import HandoverMethod
+from apps.orders.models import HandoverMethod, Order, OrderStatus
 from common.exceptions import BusinessRuleError, ServiceUnavailableError
 from common.links import payment_return_link
 from common.money import percentage_of
-from integrations.payments import PaymentProviderError, get_payment_provider
+from integrations.payments import PaymentProviderError, Split, get_payment_provider
 
-from .ledger import post
+from .ledger import earnings, post
 from .models import (
     RECEIVED,
     Account,
@@ -56,8 +56,59 @@ def refundable(order):
     return sum(payment.amount - refunded(payment) for payment in payments)
 
 
+def owed_so_far(order):
+    """
+    Washing is only paid after counting. Before that, only trips by Simame riders are due;
+    a laundry's own trips are paid together with the washing.
+    """
+    if order.received_at:
+        return order.total
+    return sum(h.charged for h in order.handovers.all() if h.method == HandoverMethod.SIMAME_RIDER)
+
+
 def amount_due(order):
-    return max(order.total - paid_net(order), 0)
+    return max(owed_so_far(order) - paid_net(order), 0)
+
+
+# --- The laundry's part of a payment
+
+
+def sent_to_laundry(order):
+    payments = order.payments.filter(status__in=RECEIVED)
+    return payments.aggregate(t=Sum("laundry_amount"))["t"] or 0
+
+
+def laundry_debt(partner, *, currency, but_not=None):
+    """
+    What a laundry owes Simame, for example after an accepted claim. Money it was paid for
+    orders still being washed is not a debt, as long as the order finishes.
+    """
+    entries = earnings(partner).filter(currency=currency)
+    # Count these even when nothing was sent, because a debt may already have been taken off.
+    running = Order.objects.filter(
+        Q(agreed_at__isnull=False)
+        | Q(payments__laundry_amount__gt=0, payments__status__in=RECEIVED),
+        branch__partner=partner,
+        currency=currency,
+    ).exclude(status__in=(OrderStatus.COMPLETED, OrderStatus.CANCELLED))
+    if but_not:
+        entries = entries.exclude(transaction__order=but_not)
+        running = running.exclude(pk=but_not.pk)
+    balance = entries.aggregate(t=Sum("amount"))["t"] or 0
+    return max(balance - sum(earning_shares(order)[0] for order in running.distinct()), 0)
+
+
+def laundry_part(order, amount, provider):
+    """How much of this payment goes straight to the laundry, less anything it owes."""
+    partner = order.partner
+    if not order.received_at or not partner.split_account:
+        return 0
+    if partner.split_provider != provider.name:
+        return 0
+    share = earning_shares(order)[0] - sent_to_laundry(order)
+    share -= laundry_debt(partner, currency=order.currency, but_not=order)
+    fee = percentage_of(amount, str(settings.PAYMENT_FEE_PERCENT))
+    return max(min(share, amount - fee), 0)
 
 
 # --- Taking money
@@ -68,12 +119,15 @@ def start_payment(order):
     with transaction.atomic():
         order = lock_order(order.pk)
         due = amount_due(order)
-        if not due or order.answer_by is None or order.answer_by < timezone.now():
+        is_late = order.answer_by is None or order.answer_by < timezone.now()
+        if not due or is_late or order.status in (OrderStatus.RECOUNT, OrderStatus.DISPUTED):
             raise BusinessRuleError("There is nothing to pay on this order.", "nothing_due")
         provider = get_payment_provider()
+        laundry_amount = laundry_part(order, due, provider)
         recent = order.payments.filter(
             status=PaymentStatus.PENDING,
             amount=due,
+            laundry_amount=laundry_amount,
             provider=provider.name,
             created_at__gt=timezone.now() - CHECKOUT_REUSE,
         ).exclude(checkout_url="")
@@ -84,8 +138,12 @@ def start_payment(order):
             reference=new_reference("pay"),
             provider=provider.name,
             amount=due,
+            laundry_amount=laundry_amount,
             currency=order.currency,
         )
+    split = None
+    if laundry_amount:
+        split = Split(order.partner.split_account, due - laundry_amount)
     customer = order.customer
     email = customer.email or f"{customer.phone.lstrip('+')}@{settings.PAYMENT_EMAIL_DOMAIN}"
     try:
@@ -95,6 +153,7 @@ def start_payment(order):
             currency=payment.currency,
             email=email,
             return_url=payment_return_link(),
+            split=split,
         )
     except PaymentProviderError as exc:
         logger.exception("Payment %s could not start", payment.reference)
@@ -141,8 +200,10 @@ def confirm_payment(reference):
         post(
             f"payment:{payment.pk}",
             [
-                (Account.CASH, payment.amount - payment.fee, None),
+                (Account.CASH, payment.amount - payment.fee - payment.laundry_amount, None),
                 (Account.PAYMENT_FEES, payment.fee, None),
+                # Paid ahead: the laundry earns it when the order completes.
+                (Account.LAUNDRY_EARNINGS, payment.laundry_amount, order.partner),
                 (Account.CUSTOMER_FUNDS, -payment.amount, None),
             ],
             currency=payment.currency,
@@ -212,8 +273,8 @@ def refund_order(order, amount, reason, kind=RefundKind.BALANCE):
 
 
 def settle_balance(order, reason):
-    """Return anything paid above the order's current total."""
-    surplus = paid_net(order) - order.total
+    """Return anything paid above what the customer owes."""
+    surplus = paid_net(order) - owed_so_far(order)
     if surplus > 0:
         refund_order(order, surplus, reason)
 

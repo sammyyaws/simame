@@ -51,6 +51,7 @@ def missing_steps(partner):
         and not branches.filter(
             models.Q(hours__isnull=True) | models.Q(daily_capacity__isnull=True)
         ).exists(),
+        "payment_account": bool(partner.split_account),
         "prices": branches.exists() and not branches.filter(prices__isnull=True).exists(),
     }
     return [step for step, is_done in checks.items() if not is_done]

@@ -6,7 +6,7 @@ import time
 import requests
 from django.conf import settings
 
-from .base import Charge, PaymentProvider, PaymentProviderError, WebhookNotice
+from .base import Charge, Network, PaymentProvider, PaymentProviderError, WebhookNotice
 
 # "abandoned" means the customer left the page; they may still come back and pay.
 STATES = {"success": "paid", "failed": "failed", "reversed": "failed"}
@@ -45,11 +45,20 @@ class PaystackPaymentProvider(PaymentProvider):
             raise PaymentProviderError(body.get("message", "Paystack refused the request"))
         return body["data"]
 
-    def start(self, *, reference, amount, currency, email, return_url):
+    def start(self, *, reference, amount, currency, email, return_url, split=None):
+        share = {}
+        if split:
+            # Simame's amount is exact for every payment; Simame also pays the fee.
+            share = {
+                "subaccount": split.account,
+                "transaction_charge": split.platform_amount,
+                "bearer": "account",
+            }
         response = self._request(
             "POST",
             "/transaction/initialize",
             json={
+                **share,
                 "reference": reference,
                 "amount": amount,
                 "currency": currency,
@@ -58,6 +67,24 @@ class PaystackPaymentProvider(PaymentProvider):
             },
         )
         return self._data(response)["authorization_url"]
+
+    def networks(self, currency):
+        params = {"currency": currency, "perPage": 100}
+        rows = self._data(self._request("GET", "/bank", params=params))
+        active = {row["code"]: row["name"] for row in rows if row.get("active", True)}
+        return [Network(code, name) for code, name in active.items()]
+
+    def save_split_account(self, *, existing, name, network_code, number, platform_percent):
+        details = {
+            "business_name": name,
+            # Paystack's pages use both names for the same value.
+            "settlement_bank": network_code,
+            "bank_code": network_code,
+            "account_number": number,
+            "percentage_charge": float(platform_percent),
+        }
+        method, path = ("PUT", f"/subaccount/{existing}") if existing else ("POST", "/subaccount")
+        return self._data(self._request(method, path, json=details))["subaccount_code"]
 
     def check(self, reference):
         data = self._data(self._request("GET", f"/transaction/verify/{reference}"))

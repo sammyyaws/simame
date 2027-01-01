@@ -22,6 +22,17 @@ docker compose exec api python manage.py grant_role 0201234567 administrator
 
 A new city does not take orders. Switch on "Customers can order" under Cities and fees when it is ready.
 
+## Guides
+
+| Guide | Covers |
+|---|---|
+| [Order flow](docs/order-flow.md) | Every step of an order, who acts, and what happens when people disagree or do not answer |
+| [Payments](docs/payments.md) | Who is paid what and when, splits, refunds, debts and the ledger |
+| [API](docs/api.md) | Signing in, errors, money, photos, and how to extend the API |
+| [Going live](docs/going-live.md) | Checklist, accounts, scheduled tasks and backups |
+
+Every endpoint is described at `/api/v1/docs/` while `DEBUG=true`. A test fails if one is missing.
+
 ## Checks
 
 The tests create their own database, so they need `DATABASE_URL` from the container:
@@ -54,13 +65,3 @@ docker compose exec api ruff check .
 - Everything that differs between environments is in `.env`; see `.env.example`.
 - Cities, fees, services, garments and required documents are data, not code. Seeding never overwrites changes made by administrators.
 - Money is stored in the currency's smallest unit, with a currency code.
-
-## Before going live
-
-- For Sailup, register a sender ID in the Sailup project and wait until it is active. Then set `SMS_PROVIDER` to `integrations.sms.sailup.SailupSmsProvider` and fill in `SAILUP_API_KEY` and `SAILUP_SENDER_ID`. Check it with `python manage.py send_test_sms 0201234567`. Sailup covers Ghana; for another country, subclass `SmsProvider` in `integrations/sms/`.
-- For Paystack, set `PAYMENT_PROVIDER` to `integrations.payments.paystack.PaystackPaymentProvider` and add `PAYSTACK_SECRET_KEY` and `PAYSTACK_WEBHOOK_SECRET`. In the Paystack dashboard, set the webhook address to `https://<your site>/api/v1/payments/webhook/`.
-- Run `run_due_tasks --forever` next to the API, and use Redis for `CACHE_URL`.
-- Payouts are prepared by the app and sent by a person, who then enters the transfer reference.
-- Set `DEBUG=false`, a new `SECRET_KEY`, and the production block in `.env.example`.
-- Run `python manage.py check --deploy`.
-- Keep `PRIVATE_MEDIA_ROOT` on storage that is backed up.

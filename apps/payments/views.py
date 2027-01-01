@@ -1,4 +1,6 @@
 from django.db.models import Sum
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers as drf_serializers
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -9,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsAdministrator, IsSuperAdministrator
+from apps.partners.serializers import PartnerSerializer
 from apps.partners.views import OwnPartnerMixin
 from common.api import InputMixin
 from common.audit import AuditedModelMixin
@@ -16,6 +19,7 @@ from common.exceptions import BusinessRuleError
 from integrations.payments import get_payment_provider
 from integrations.payments.sandbox import SandboxPaymentProvider
 
+from .accounts import payout_networks, save_payment_account
 from .ledger import earnings, owed
 from .models import Account, CommissionRule, LedgerEntry, Payment, Payout, Refund
 from .payouts import cancel_payout, mark_paid, payable, prepare_payouts
@@ -23,17 +27,20 @@ from .serializers import (
     CommissionRuleSerializer,
     EarningSerializer,
     MarkPaidSerializer,
+    NetworkSerializer,
+    PaymentAccountSerializer,
     PaymentSerializer,
     PayoutSerializer,
     RefundSerializer,
     SandboxSerializer,
 )
-from .services import confirm_payment, handle_webhook, send_refund
+from .services import confirm_payment, handle_webhook, laundry_debt, send_refund
 
 
 class PaymentCheckView(APIView):
     """The customer came back from the payment page. Ask the payment company what happened."""
 
+    @extend_schema(request=None, responses=PaymentSerializer)
     def post(self, request, reference):
         payment = get_object_or_404(Payment, reference=reference, order__customer=request.user)
         confirm_payment(payment.reference)
@@ -45,6 +52,7 @@ class WebhookView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: None, 401: None})
     def post(self, request):
         if not handle_webhook(request.headers, request.body):
             return Response(status=status.HTTP_401_UNAUTHORIZED)
@@ -54,6 +62,7 @@ class WebhookView(APIView):
 class SandboxPaymentView(InputMixin, APIView):
     """The pretend checkout page. It does not exist when a real provider is set."""
 
+    @extend_schema(request=SandboxSerializer, responses={204: None})
     def post(self, request):
         provider = get_payment_provider()
         if not isinstance(provider, SandboxPaymentProvider):
@@ -64,18 +73,39 @@ class SandboxPaymentView(InputMixin, APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class PaymentAccountView(OwnPartnerMixin, InputMixin, APIView):
+    """GET the banks and mobile money networks; POST where this laundry wants to be paid."""
+
+    @extend_schema(responses=NetworkSerializer(many=True))
+    def get(self, request):
+        networks = payout_networks(self.get_partner().country.currency)
+        return Response(NetworkSerializer(networks, many=True).data)
+
+    @extend_schema(request=PaymentAccountSerializer, responses=PartnerSerializer)
+    def post(self, request):
+        partner = self.get_partner()
+        values = self.read(PaymentAccountSerializer)
+        return self.partner_response(save_payment_account(partner, actor=request.user, **values))
+
+
 class PartnerEarningsView(OwnPartnerMixin, ListAPIView):
     serializer_class = EarningSerializer
+    queryset = LedgerEntry.objects.select_related("transaction__order")
 
     def get_queryset(self):
-        return earnings(self.get_partner()).select_related("transaction__order")
+        return super().get_queryset().filter(pk__in=earnings(self.get_partner()).values("pk"))
 
     def list(self, request, *args, **kwargs):
         partner = self.get_partner()
         total, ready = owed(earnings(partner)), payable(partner)
         response = super().list(request, *args, **kwargs)
         response.data["balances"] = [
-            {"currency": currency, "payable": ready[currency], "held": amount - ready[currency]}
+            {
+                "currency": currency,
+                "payable": max(ready[currency], 0),
+                "held": amount - ready[currency],
+                "owes": laundry_debt(partner, currency=currency),
+            }
             for currency, amount in total.items()
         ]
         response.data["payouts"] = PayoutSerializer(partner.payouts.all()[:20], many=True).data
@@ -88,16 +118,19 @@ class AdminPayoutViewSet(InputMixin, viewsets.ReadOnlyModelViewSet):
     filterset_fields = ["status"]
     queryset = Payout.objects.select_related("partner", "rider")
 
+    @extend_schema(request=None)
     @action(detail=False, methods=["post"])
     def prepare(self, request):
         return Response({"created": len(prepare_payouts())})
 
+    @extend_schema(request=MarkPaidSerializer)
     @action(detail=True, methods=["post"])
     def paid(self, request, pk=None):
         values = self.read(MarkPaidSerializer)
         payout = mark_paid(self.get_object(), actor=request.user, **values)
         return Response(PayoutSerializer(payout).data)
 
+    @extend_schema(request=None)
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         return Response(PayoutSerializer(cancel_payout(self.get_object(), actor=request.user)).data)
@@ -109,6 +142,7 @@ class AdminRefundViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = {"status": ["exact", "in"]}
     queryset = Refund.objects.select_related("payment__order")
 
+    @extend_schema(request=None)
     @action(detail=True, methods=["post"])
     def retry(self, request, pk=None):
         refund = send_refund(self.get_object().pk)
@@ -147,6 +181,7 @@ class FinanceReportView(GenericAPIView):
     permission_classes = [IsAdministrator]
     serializer_class = PeriodSerializer
 
+    @extend_schema(parameters=[PeriodSerializer], responses=OpenApiTypes.OBJECT)
     def get(self, request):
         serializer = PeriodSerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)

@@ -43,6 +43,8 @@ class PlatformSettings(models.Model):
     booking_days_ahead = models.PositiveSmallIntegerField(default=14)
     quote_hold_minutes = models.PositiveSmallIntegerField(default=15)
     laundry_reject_minutes = models.PositiveSmallIntegerField(default=30)
+    max_open_bookings = models.PositiveSmallIntegerField(default=3)
+    max_recounts = models.PositiveSmallIntegerField(default=1)
     customer_answer_hours = models.PositiveSmallIntegerField(default=24)
     missed_drop_off_hours = models.PositiveSmallIntegerField(default=48)
     auto_complete_hours = models.PositiveSmallIntegerField(default=48)

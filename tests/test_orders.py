@@ -24,7 +24,7 @@ from apps.payments.payouts import payable, prepare_payouts
 from apps.payments.services import confirm_payment, handle_webhook
 from common.management.commands.run_due_tasks import run_all
 from common.models import PlatformSettings
-from integrations.payments import PaymentProviderError
+from integrations.payments import PaymentProviderError, Split
 from integrations.payments.paystack import PaystackPaymentProvider
 from integrations.payments.sandbox import SandboxPaymentProvider
 from integrations.sms.memory import MemorySmsProvider
@@ -80,13 +80,13 @@ class Shop:
         data = {"stage": stage, "file": photo()}
         assert self.client.post(url, data, format="multipart").status_code == 201
 
-    def receive(self, order, quantity=None, extras=(), status=200):
+    def count(self, order, quantity=None, extras=(), status=200):
         items = Order.objects.get(pk=order).items.all()
         counts = [
             {"item": str(i.pk), "quantity": i.quantity if quantity is None else quantity}
             for i in items
         ]
-        return self.do(order, "receive", {"counts": counts, "extras": list(extras)}, status)
+        return self.do(order, "count", {"counts": counts, "extras": list(extras)}, status)
 
     def wash(self, order):
         self.do(order, "start")
@@ -180,9 +180,27 @@ def see(customer, order):
     return customer.get(f"{API}/orders/{order}/").data
 
 
-def paid_order(customer, shop, *args, **kwargs):
+def book(customer, shop, *args, **kwargs):
+    """A confirmed order. Only trips by Simame riders are paid in advance."""
     order = place(customer, shop, *args, **kwargs)
+    if see(customer, order)["amount_due"]:
+        assert pay(customer, order)["status"] == "paid"
+    assert see(customer, order)["status"] == "confirmed"
+    return order
+
+
+def count_and_pay(customer, shop, order, quantity=None):
+    shop.photo(order)
+    shop.count(order, quantity)
     assert pay(customer, order)["status"] == "paid"
+    assert see(customer, order)["status"] == "at_laundry"
+
+
+def washed(customer, shop, *args, **kwargs):
+    """A self-service order that is washed and ready."""
+    order = book(customer, shop, *args, **kwargs)
+    count_and_pay(customer, shop, order)
+    shop.wash(order)
     return order
 
 
@@ -207,15 +225,15 @@ def assert_books_match():
     money_in = paid.aggregate(t=Sum("amount"))["t"] or 0
     fees = paid.aggregate(t=Sum("fee"))["t"] or 0
     refunds = Refund.objects.aggregate(t=Sum("amount"))["t"] or 0
+    direct = paid.aggregate(t=Sum("laundry_amount"))["t"] or 0
     sent = Payout.objects.filter(status="paid").aggregate(t=Sum("amount"))["t"] or 0
-    assert account.get(Account.CASH, 0) == money_in - fees - refunds - sent
+    assert account.get(Account.CASH, 0) == money_in - fees - direct - refunds - sent
 
 
 def finish_self_service(customer, shop, order):
-    shop.photo(order)
-    shop.receive(order)
+    count_and_pay(customer, shop, order)
     shop.wash(order)
-    shop.do(order, "collect", {"code": collection_code()})
+    shop.do(order, "collect", {"code": collection_code(), "item_count": 1})
 
 
 @pytest.fixture
@@ -274,7 +292,8 @@ def send_rider(admin, rider, client):
 
 
 def test_self_service_from_order_to_payout(customer, shop, admin):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
+    assert Payment.objects.count() == 0  # Nothing is paid before counting.
     data = see(customer, order)
     assert data["branch"]["map_link"].endswith("6.675000,-1.565000")
     assert data["branch"]["landmark"] == "Opposite the school"
@@ -285,39 +304,44 @@ def test_self_service_from_order_to_payout(customer, shop, admin):
         "confirmed",
         "waiting_drop_off",
         "received",
+        "paid",
         "washing",
         "ready_for_collection",
         "collected",
     ]
     assert all(step["at"] for step in data["timeline"])
 
-    # The worked example in the SRS, self-service column.
+    # The worked example in the SRS, self-service column. The laundry's share went straight to it.
+    assert Payment.objects.get().laundry_amount == 5100
     account = totals()
-    assert account[Account.LAUNDRY_EARNINGS] == -5100
+    assert account[Account.LAUNDRY_EARNINGS] == 0
     assert account[Account.COMMISSION] == -900
     assert account[Account.PAYMENT_FEES] == 117
     assert account[Account.CUSTOMER_FUNDS] == 0
-    payout = prepare_payouts()[0]
-    assert payout.amount == 5100
+    assert account[Account.CASH] == 783
     assert prepare_payouts() == []
-    url = f"{API}/admin/payouts/{payout.pk}/paid/"
-    assert admin.post(url, {"transfer_reference": "T1"}).status_code == 200
-    assert admin.post(url, {"transfer_reference": "T1"}).status_code == 409
-    assert owed(earnings(shop.branch.partner)) == {"GHS": 0}
     assert_books_match()
 
 
 def test_simame_rider_both_ways(customer, shop, send_rider, rider):
-    order = paid_order(customer, shop, "simame_rider", "simame_rider")
+    order = place(customer, shop, "simame_rider", "simame_rider")
+    data = see(customer, order)
+    assert (data["status"], data["amount_due"]) == ("awaiting_payment", 2 * 1200)
+    pay(customer, order)
     assert see(customer, order)["total"] == 6000 + 2 * 1200
     link = send_rider(order, "inbound")
     assert link.see().json()["customer"] is None
     link.do("accept")
     assert link.see().json()["customer"]["landmark"] == "Main gate"
-    link.run("start", "collect", "hand_over")
+    link.run("start", "collect")
+    act(customer, order, "confirm-pickup")
+    act(customer, order, "confirm-pickup", status=409)
+    handover = see(customer, order)["handovers"][0]
+    assert handover["item_count"] == 1
+    assert handover["count_confirmed_at"]
+    link.run("hand_over")
     assert link.see().status_code == 404  # The link ends with the trip.
-    shop.photo(order)
-    shop.receive(order)
+    count_and_pay(customer, shop, order)
     shop.wash(order)
     back = send_rider(order, "return")
     back.run("accept", "start", "collect", "hand_over")
@@ -327,25 +351,26 @@ def test_simame_rider_both_ways(customer, shop, send_rider, rider):
         "rider_to_customer",
         "to_laundry",
         "received",
+        "paid",
         "washing",
         "ready",
         "to_customer",
         "delivered",
     ]
     assert all(step["at"] for step in data["timeline"])
-    # The worked example in the SRS, Simame rider column.
+    # The worked example in the SRS, Simame rider column, paid in two parts.
+    sent = sorted(Payment.objects.values_list("amount", "laundry_amount"))
+    assert sent == [(2400, 0), (6000, 5100)]
     account = totals()
-    assert account[Account.LAUNDRY_EARNINGS] == -5100
     assert account[Account.RIDER_EARNINGS] == -2400
     assert account[Account.COMMISSION] == -900
-    assert account[Account.PAYMENT_FEES] == 164
+    assert account[Account.PAYMENT_FEES] == 47 + 117
     assert_books_match()
 
 
 def test_drop_off_then_delivery_by_the_laundry(customer, shop):
-    order = paid_order(customer, shop, "self_service", "partner_rider")
-    shop.photo(order)
-    shop.receive(order)
+    order = book(customer, shop, "self_service", "partner_rider")
+    count_and_pay(customer, shop, order)
     shop.wash(order)
     for action in ("start", "collect", "hand_over"):
         stage = {"collect": "collected_from_laundry", "hand_over": "delivered"}.get(action)
@@ -356,7 +381,9 @@ def test_drop_off_then_delivery_by_the_laundry(customer, shop):
         shop.do(order, "trip", data)
     act(customer, order, "complete")
     # Laundries keep their own delivery fee, without commission.
-    assert totals()[Account.LAUNDRY_EARNINGS] == -(5100 + 1200)
+    payment = Payment.objects.get()
+    assert (payment.amount, payment.laundry_amount) == (7200, 5100 + 1200)
+    assert_books_match()
 
 
 def test_two_cities_have_different_fees(admin, customer, shop, city):
@@ -388,7 +415,7 @@ def test_two_cities_have_different_fees(admin, customer, shop, city):
 
 
 def test_changing_settings_never_changes_an_order(admin, customer, shop, city):
-    order = paid_order(customer, shop, "simame_rider", "simame_rider")
+    order = book(customer, shop, "simame_rider", "simame_rider")
     admin.patch(f"{API}/admin/cities/{city.pk}/pricing/", pricing())
     CommissionRule.objects.update(rate=50)
     data = see(customer, order)
@@ -398,7 +425,7 @@ def test_changing_settings_never_changes_an_order(admin, customer, shop, city):
 
 
 def test_refusal_waits_for_the_customer(customer, shop, make_shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop, "simame_rider", "simame_rider")
     shop.do(order, "refuse", {"reason": "Machine broke"}, status=204)
     data = see(customer, order)
     assert data["status"] == "choosing_laundry"
@@ -407,37 +434,36 @@ def test_refusal_waits_for_the_customer(customer, shop, make_shop):
     assert shop.client.get(f"{API}/partner/orders/{order}/").status_code == 404
 
     other = make_shop("+233201111111", "Nyame Laundry")
-    line = price(0)
-    cheaper = [{"service": line["service"], "garment_type": line["garment_type"], "quantity": 2}]
-    new = quote(customer, other, lines=cheaper)
+    new = quote(customer, other, lines=shirts(2))
     data = act(customer, order, "move", {"quote": new["id"]})
     assert (data["status"], data["branch"]["id"], data["total"]) == ("confirmed", other.id, 1000)
-    assert Refund.objects.get().amount == 5000
+    assert Refund.objects.get().amount == 2400  # No rider is needed any more.
     finish_self_service(customer, other, order)
     act(customer, order, "complete")
     assert_books_match()
 
 
 def test_moving_to_a_dearer_laundry_asks_for_the_difference(customer, shop, make_shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop, "simame_rider", "self_service")
     shop.do(order, "refuse", {"reason": "Full"}, status=204)
     other = make_shop("+233201111111", "Nyame Laundry")
-    suit = price(0, "suit", "dry-clean")
-    two = [{"service": suit["service"], "garment_type": suit["garment_type"], "quantity": 2}]
-    data = act(customer, order, "move", {"quote": quote(customer, other, lines=two)["id"]})
-    assert (data["status"], data["amount_due"]) == ("awaiting_payment", 6000)
+    new = quote(customer, other, "simame_rider", "simame_rider")
+    data = act(customer, order, "move", {"quote": new["id"]})
+    assert (data["status"], data["amount_due"]) == ("awaiting_payment", 1200)
     pay(customer, order)
     assert see(customer, order)["status"] == "confirmed"
 
 
 def test_refusal_has_a_time_limit(customer, shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
     Order.objects.update(confirmed_at=timezone.now() - timedelta(minutes=31))
     assert shop.do(order, "refuse", {"reason": "Busy"}, status=409)["error"]["code"] == "too_late"
 
 
 def test_the_same_notification_twice_makes_one_payment(customer, shop):
-    order = place(customer, shop)
+    order = book(customer, shop)
+    shop.photo(order)
+    shop.count(order)
     reference = act(customer, order, "pay")["reference"]
     SandboxPaymentProvider().finish(reference, True)
     for _ in range(3):
@@ -445,40 +471,45 @@ def test_the_same_notification_twice_makes_one_payment(customer, shop):
         confirm_payment(reference)
     assert Payment.objects.filter(status="paid").count() == 1
     assert LedgerEntry.objects.filter(account=Account.CUSTOMER_FUNDS).count() == 1
-    assert len(texts("new order")) == 1
+    assert len(texts("You can start washing")) == 1
 
 
 def test_wrong_and_expired_codes_are_refused(customer, shop, settings):
-    order = paid_order(customer, shop)
-    shop.photo(order)
-    shop.receive(order)
+    order = book(customer, shop)
+    count_and_pay(customer, shop, order)
     shop.wash(order)
     code = collection_code()
     wrong = "000000" if code != "000000" else "111111"
-    assert shop.do(order, "collect", {"code": wrong}, 409)["error"]["code"] == "code_rejected"
+    assert (
+        shop.do(order, "collect", {"code": wrong, "item_count": 1}, 409)["error"]["code"]
+        == "code_rejected"
+    )
     Order.objects.get().collection_codes.update(expires_at=timezone.now())
-    shop.do(order, "collect", {"code": code}, 409)
+    shop.do(order, "collect", {"code": code, "item_count": 1}, 409)
 
     fresh = act(customer, order, "collection-code")["code"]
     for _ in range(settings.COLLECTION_CODE_MAX_ATTEMPTS):
-        shop.do(order, "collect", {"code": wrong}, 409)
-    shop.do(order, "collect", {"code": fresh}, 409)  # Too many tries locks the code.
+        shop.do(order, "collect", {"code": wrong, "item_count": 1}, 409)
+    shop.do(
+        order, "collect", {"code": fresh, "item_count": 1}, 409
+    )  # Too many tries locks the code.
     last = act(customer, order, "collection-code")["code"]
-    assert shop.do(order, "collect", {"code": last})["finished_at"]
+    assert shop.do(order, "collect", {"code": last, "item_count": 1})["finished_at"]
     from apps.support.models import Notification
 
     assert not Notification.objects.filter(body__contains=last).exists()
 
 
 def test_people_only_see_their_own_orders(customer, shop, make_shop, sign_in):
-    order = paid_order(customer, shop)
+    order = book(customer, shop, "simame_rider")
     other_shop = make_shop("+233201111111", "Nyame Laundry")
     stranger = sign_in("+233206666666")
     assert other_shop.client.get(f"{API}/partner/orders/{order}/").status_code == 404
     other_shop.do(order, "start", status=404)
     assert other_shop.client.get(f"{API}/partner/earnings/").data["results"] == []
     assert stranger.get(f"{API}/orders/{order}/").status_code == 404
-    act(stranger, order, "cancel", status=404)
+    for action in ("cancel", "recount", "choose", "take-back"):
+        assert stranger.post(f"{API}/orders/{order}/{action}/", {}).status_code in (400, 404)
     assert stranger.get(f"{API}/admin/orders/").status_code == 403
     assert stranger.get(f"{API}/partner/earnings/").status_code == 404
     reference = Payment.objects.get().reference
@@ -554,14 +585,18 @@ def test_closed_cities_and_laundries_are_hidden(client, shop, city):
 
 
 def test_a_failed_payment_can_be_tried_again(customer, shop):
-    order = place(customer, shop)
+    order = book(customer, shop)
+    shop.photo(order)
+    shop.count(order)
     assert pay(customer, order, is_paid=False)["status"] == "failed"
-    assert see(customer, order)["status"] == "awaiting_payment"
+    assert see(customer, order)["status"] == "awaiting_approval"
+    shop.do(order, "start", status=409)
     assert pay(customer, order)["status"] == "paid"
+    shop.do(order, "start")
 
 
 def test_a_payment_of_the_wrong_amount_is_refused(customer, shop):
-    order = place(customer, shop)
+    order = place(customer, shop, "simame_rider")
     reference = act(customer, order, "pay")["reference"]
     SandboxPaymentProvider().finish(reference, True)
     key = SandboxPaymentProvider._key(reference)
@@ -572,7 +607,7 @@ def test_a_payment_of_the_wrong_amount_is_refused(customer, shop):
 
 
 def test_unpaid_orders_are_cancelled_and_late_money_returned(customer, shop):
-    order = place(customer, shop)
+    order = place(customer, shop, "simame_rider")
     reference = act(customer, order, "pay")["reference"]
     Order.objects.update(answer_by=timezone.now() - timedelta(minutes=1))
     run_all()
@@ -580,13 +615,13 @@ def test_unpaid_orders_are_cancelled_and_late_money_returned(customer, shop):
     SandboxPaymentProvider().finish(reference, True)
     confirm_payment(reference)
     assert Payment.objects.get().status == "refunded"
-    assert Refund.objects.get().amount == 6000
+    assert Refund.objects.get().amount == 1200
     assert see(customer, order)["status"] == "cancelled"
     assert_books_match()
 
 
 def test_a_payment_without_a_notification_is_still_found(customer, shop):
-    order = place(customer, shop)
+    order = place(customer, shop, "simame_rider")
     reference = act(customer, order, "pay")["reference"]
     SandboxPaymentProvider().finish(reference, True)
     Order.objects.update(answer_by=timezone.now() - timedelta(minutes=1))
@@ -595,7 +630,7 @@ def test_a_payment_without_a_notification_is_still_found(customer, shop):
 
 
 def test_an_unsent_refund_is_tried_again(customer, shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop, "simame_rider")
     failing = mock.patch.object(
         SandboxPaymentProvider, "refund", side_effect=PaymentProviderError("offline")
     )
@@ -610,7 +645,7 @@ def test_an_unsent_refund_is_tried_again(customer, shop):
 
 
 def test_ledger_entries_cannot_change(customer, shop):
-    paid_order(customer, shop)
+    book(customer, shop, "simame_rider")
     entry = LedgerEntry.objects.first()
     entry.amount = 1
     with pytest.raises(TypeError):
@@ -673,84 +708,70 @@ def shirts(quantity):
     ]
 
 
-def test_fewer_items_refund_the_difference(customer, shop):
-    order = paid_order(customer, shop, lines=shirts(5))
-    shop.photo(order)
-    data = shop.receive(order, quantity=3)
-    assert (data["status"], data["total"], data["original_total"]) == ("at_laundry", 1500, 2500)
-    assert data["items"][0]["quantity"] == 5  # The original order is kept.
-    assert Refund.objects.get().amount == 1000
-
-
-def test_more_items_need_approval_and_payment(customer, shop):
-    order = paid_order(customer, shop, lines=shirts(2))
-    shop.photo(order)
-    suit = price(0, "suit", "dry-clean")
-    extra = {"service": suit["service"], "garment_type": suit["garment_type"], "quantity": 1}
-    data = shop.receive(order, quantity=3, extras=[extra])
-    assert data["status"] == "awaiting_approval"
-    assert data["adjustments"][0]["new_total"] == 7500
-    shop.do(order, "start", status=409)
-    data = act(customer, order, "adjustment", {"is_accepted": True})
-    assert (data["amount_due"], data["status"]) == (6500, "awaiting_approval")
-    pay(customer, order)
-    assert see(customer, order)["status"] == "at_laundry"
-    assert see(customer, order)["total"] == 7500
-
-
-def test_refused_or_unanswered_changes_wash_paid_items_only(customer, shop):
-    for answer in ("refuse", "silence", "accept but never pay"):
-        order = paid_order(customer, shop, lines=shirts(2))
+def test_the_customer_pays_for_what_is_counted(customer, shop):
+    """A different count only changes the price; nothing was paid yet, so nothing is refunded."""
+    for counted, due in ((3, 1500), (7, 3500)):
+        order = book(customer, shop, lines=shirts(5))
         shop.photo(order)
-        shop.receive(order, quantity=3)
-        if answer == "refuse":
-            act(customer, order, "adjustment", {"is_accepted": False})
-        else:
-            if answer.startswith("accept"):
-                act(customer, order, "adjustment", {"is_accepted": True})
-            Order.objects.filter(pk=order).update(answer_by=timezone.now() - timedelta(hours=1))
-            run_all()
-        data = see(customer, order)
-        assert (data["status"], data["total"], data["amount_due"]) == ("at_laundry", 1000, 0)
+        data = shop.count(order, quantity=counted)
+        assert (data["status"], data["total"]) == ("awaiting_approval", due)
+        assert data["original_total"] == 2500
+        assert data["items"][0]["quantity"] == 5  # The customer's own number is kept.
+        assert f"counted {counted} items" in texts("You entered 5")[-1]
+        pay(customer, order)
+        assert see(customer, order)["status"] == "at_laundry"
     assert Refund.objects.count() == 0
 
 
-def test_receiving_needs_a_photo_and_a_full_count(customer, shop):
-    order = paid_order(customer, shop)
-    assert shop.receive(order, status=409)["error"]["code"] == "photo_required"
+def test_items_the_customer_did_not_list(customer, shop):
+    """Something the customer did not list is added on its own line, at the branch's price."""
+    order = book(customer, shop, lines=shirts(2))
     shop.photo(order)
-    shop.do(order, "receive", {"counts": []}, status=400)
-    assert shop.receive(order, quantity=0, status=409)["error"]["code"] == "nothing_counted"
+    suit = price(0, "suit", "dry-clean")
+    extra = {"service": suit["service"], "garment_type": suit["garment_type"], "quantity": 1}
+    data = shop.count(order, quantity=2, extras=[extra])
+    assert (data["status"], data["total"]) == ("awaiting_approval", 7000)
+    shop.do(order, "start", status=409)
+    pay(customer, order)
+    assert see(customer, order)["status"] == "at_laundry"
+
+
+def test_receiving_needs_a_photo_and_a_full_count(customer, shop):
+    order = book(customer, shop)
+    assert shop.count(order, status=409)["error"]["code"] == "photo_required"
+    shop.photo(order)
+    shop.do(order, "count", {"counts": []}, status=400)
+    assert shop.count(order, quantity=0, status=409)["error"]["code"] == "nothing_counted"
 
 
 # --- Cancelling and time limits
 
 
 def test_cancelling_before_a_trip_refunds_everything(customer, shop):
-    order = paid_order(customer, shop, "simame_rider", "simame_rider")
+    order = book(customer, shop, "simame_rider", "simame_rider")
     assert act(customer, order, "cancel")["status"] == "cancelled"
-    assert Refund.objects.get().amount == 8400
+    assert Refund.objects.get().amount == 2400
     assert_books_match()
 
 
 def test_cancelling_after_a_trip_started_charges_that_trip(customer, shop, send_rider, rider):
-    order = paid_order(customer, shop, "simame_rider", "simame_rider")
+    order = book(customer, shop, "simame_rider", "simame_rider")
     send_rider(order, "inbound").run("accept", "start")
     act(customer, order, "cancel")
-    assert Refund.objects.get().amount == 8400 - 1200
+    assert Refund.objects.get().amount == 1200
     assert payable(rider) == {"GHS": 1200}
     assert totals()[Account.CUSTOMER_FUNDS] == 0
     assert_books_match()
 
 
 def test_no_cancelling_once_the_clothes_have_left(customer, shop, send_rider):
-    order = paid_order(customer, shop, "simame_rider")
+    order = book(customer, shop, "simame_rider")
     send_rider(order, "inbound").run("accept", "start", "collect")
     act(customer, order, "cancel", status=409)
 
 
 def test_missed_drop_off(customer, shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
     Order.objects.update(scheduled_date=shop.branch.today)
     run_all()
     run_all()
@@ -758,13 +779,11 @@ def test_missed_drop_off(customer, shop):
     Order.objects.update(scheduled_date=shop.branch.today - timedelta(days=4))
     run_all()
     assert see(customer, order)["status"] == "cancelled"
-    assert Refund.objects.get().amount == 6000
 
 
 def test_uncollected_clothes(customer, shop, admin):
-    order = paid_order(customer, shop)
-    shop.photo(order)
-    shop.receive(order)
+    order = book(customer, shop)
+    count_and_pay(customer, shop, order)
     shop.wash(order)
     url = f"{API}/admin/orders/?uncollected_days=7"
     for days, reminders in ((0, 0), (1, 1), (2, 1), (3, 2), (7, 3), (9, 3)):
@@ -778,7 +797,7 @@ def test_uncollected_clothes(customer, shop, admin):
 
 
 def test_orders_complete_by_themselves(customer, shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
     finish_self_service(customer, shop, order)
     run_all()
     assert see(customer, order)["status"] == "ready"
@@ -788,18 +807,17 @@ def test_orders_complete_by_themselves(customer, shop):
 
 
 def test_no_laundry_chosen_in_time_refunds(customer, shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop, "simame_rider")
     shop.do(order, "refuse", {"reason": "Full"}, status=204)
     Order.objects.update(answer_by=timezone.now() - timedelta(minutes=1))
     run_all()
     assert see(customer, order)["status"] == "cancelled"
-    assert Refund.objects.get().amount == 6000
+    assert Refund.objects.get().amount == 1200
 
 
 def test_a_later_date_is_told_to_the_customer(customer, shop):
-    order = paid_order(customer, shop)
-    shop.photo(order)
-    shop.receive(order)
+    order = book(customer, shop)
+    count_and_pay(customer, shop, order)
     later = timezone.now() + timedelta(days=5)
     shop.do(order, "ready-date", {"expected_ready_at": later.isoformat(), "reason": "No power"})
     assert len(texts("needs more time")) == 1
@@ -809,7 +827,7 @@ def test_a_later_date_is_told_to_the_customer(customer, shop):
 
 
 def test_nobody_home_and_a_second_trip(customer, shop, send_rider, rider):
-    order = paid_order(customer, shop, "simame_rider")
+    order = book(customer, shop, "simame_rider")
     link = send_rider(order, "inbound")
     link.run("accept", "start")
     link.do("fail", status=400)
@@ -820,17 +838,16 @@ def test_nobody_home_and_a_second_trip(customer, shop, send_rider, rider):
     assert see(customer, order)["amount_due"] == 1200
     pay(customer, order)
     send_rider(order, "inbound").run("accept", "start", "collect", "hand_over")
-    shop.photo(order)
-    shop.receive(order)
+    count_and_pay(customer, shop, order)
     shop.wash(order)
-    shop.do(order, "collect", {"code": collection_code()})
+    shop.do(order, "collect", {"code": collection_code(), "item_count": 1})
     act(customer, order, "complete")
     assert payable(rider) == {"GHS": 2400}
     assert_books_match()
 
 
 def test_an_unpaid_second_trip_is_dropped(customer, shop, send_rider):
-    order = paid_order(customer, shop, "simame_rider")
+    order = book(customer, shop, "simame_rider")
     link = send_rider(order, "inbound")
     link.run("accept", "start")
     link.do("fail", reason="Nobody home")
@@ -840,12 +857,11 @@ def test_an_unpaid_second_trip_is_dropped(customer, shop, send_rider):
     assert see(customer, order)["amount_due"] == 0
     data = act(customer, order, "retry", {"direction": "inbound", "by_self": True})
     assert data["handovers"][0]["method"] == "self_service"
-    shop.photo(order)
-    shop.receive(order)
+    count_and_pay(customer, shop, order)
 
 
 def test_trip_links(customer, shop, send_rider, client):
-    order = paid_order(customer, shop, "simame_rider")
+    order = book(customer, shop, "simame_rider")
     first = send_rider(order, "inbound")
     second = send_rider(order, "inbound")
     assert first.see().status_code == 404  # A new rider replaces the old link.
@@ -892,7 +908,7 @@ def decide(admin, claim_id, **data):
 
 
 def test_an_upheld_claim_is_paid_by_the_laundry(customer, shop, admin):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
     finish_self_service(customer, shop, order)
     claim_id = claim(customer, order)
     act(customer, order, "complete", status=409)
@@ -907,14 +923,33 @@ def test_an_upheld_claim_is_paid_by_the_laundry(customer, shop, admin):
     assert response.data["status"] == "upheld"
     run_all()
     assert see(customer, order)["status"] == "completed"
-    assert payable(shop.branch.partner) == {"GHS": 1100}
     assert Refund.objects.get().kind == "compensation"
     assert totals()[Account.CUSTOMER_FUNDS] == 0
     assert_books_match()
 
+    # The laundry was already paid, so the debt comes out of its next orders, and only once.
+    def debt():
+        return shop.client.get(f"{API}/partner/earnings/").data["balances"][0]["owes"]
+
+    assert debt() == 4000
+    later = [book(customer, shop, lines=shirts(8)) for _ in range(2)]  # 3400 each.
+    for order in later:
+        count_and_pay(customer, shop, order)
+    sent = [Payment.objects.get(order=order).laundry_amount for order in later]
+    assert sent == [0, 2 * 3400 - 4000]
+    assert debt() == 0
+    for order in later:
+        shop.wash(order)
+        shop.do(order, "collect", {"code": collection_code(), "item_count": 8})
+        act(customer, order, "complete")
+    assert debt() == 0
+    assert prepare_payouts() == []
+    assert_books_match()
+
 
 def test_a_claim_after_completion_holds_the_earnings(customer, shop, admin):
-    order = paid_order(customer, shop)
+    Partner.objects.update(split_account="")
+    order = book(customer, shop)
     finish_self_service(customer, shop, order)
     act(customer, order, "complete")
     assert payable(shop.branch.partner) == {"GHS": 5100}
@@ -930,9 +965,8 @@ def test_a_claim_after_completion_holds_the_earnings(customer, shop, admin):
 def test_rider_claims_only_recover_when_the_agreement_allows(
     customer, shop, admin, send_rider, rider
 ):
-    order = paid_order(customer, shop, "self_service", "simame_rider")
-    shop.photo(order)
-    shop.receive(order)
+    order = book(customer, shop, "self_service", "simame_rider")
+    count_and_pay(customer, shop, order)
     shop.wash(order)
     send_rider(order, "return").run("accept", "start", "collect", "hand_over")
     claim_id = claim(customer, order)
@@ -946,7 +980,7 @@ def test_rider_claims_only_recover_when_the_agreement_allows(
 
 
 def test_claims_have_a_window(customer, shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
     act(customer, order, "claims", {"kind": "other", "description": "Hi"}, status=409)
     finish_self_service(customer, shop, order)
     Order.objects.update(finished_at=timezone.now() - timedelta(hours=49))
@@ -954,7 +988,7 @@ def test_claims_have_a_window(customer, shop):
 
 
 def test_a_silent_laundry_does_not_block_a_claim(customer, shop):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
     finish_self_service(customer, shop, order)
     claim(customer, order)
     Order.objects.get().claims.update(answer_by=timezone.now() - timedelta(minutes=1))
@@ -966,7 +1000,7 @@ def test_a_silent_laundry_does_not_block_a_claim(customer, shop):
 
 
 def test_one_review_after_completion(customer, shop, client):
-    order = paid_order(customer, shop)
+    order = book(customer, shop)
     act(customer, order, "review", {"rating": 5}, status=409)
     finish_self_service(customer, shop, order)
     act(customer, order, "complete")
@@ -1007,8 +1041,10 @@ def test_managing_administrators(sign_in, admin):
 
 
 def test_weekly_payouts_run_once_on_payout_day(customer, shop):
+    Partner.objects.update(split_account="")
+
     def earn():
-        order = paid_order(customer, shop)
+        order = book(customer, shop)
         finish_self_service(customer, shop, order)
         act(customer, order, "complete")
 
@@ -1028,7 +1064,7 @@ def test_settings_and_reports(admin, customer, shop):
     assert admin.patch(url, {"quote_hold_minutes": 0}).status_code == 400
     assert admin.patch(url, {"quote_hold_minutes": 20}).data["quote_hold_minutes"] == 20
     assert PlatformSettings.load().quote_hold_minutes == 20
-    paid_order(customer, shop)
+    book(customer, shop, "simame_rider")
     report = admin.get(f"{API}/admin/finance/").data[0]
     assert report["is_balanced"]
     assert admin.get(f"{API}/admin/workload/").status_code == 200
@@ -1038,10 +1074,18 @@ def test_settings_and_reports(admin, customer, shop):
     assert first["status"] == OrderStatus.CONFIRMED
 
 
-def test_payout_details_can_change_after_approval(shop):
-    url = f"{API}/partner/profile/"
-    assert shop.client.patch(url, {"payout_number": "0241234567"}).status_code == 200
-    assert shop.client.patch(url, {"payout_number": "1", "name": "X"}).status_code == 409
+def test_changing_the_payment_account(shop):
+    """The payment account can, but the details the approval rests on cannot."""
+    url = f"{API}/partner/payment-account/"
+    assert [n["code"] for n in shop.client.get(url).data] == ["TEST1", "TEST2"]
+    account = {"network": "TEST2", "number": "0209999999", "name": "Ama"}
+    partner = shop.client.post(url, account).data["partner"]
+    assert (partner["payout_network"], partner["payout_number"]) == ("Test bank", "0209999999")
+    assert "ending 9999" in texts("is now paid to")[-1]
+    assert shop.client.post(url, {**account, "network": "NOPE"}).status_code == 409
+    assert shop.client.post(url, {**account, "number": "abc"}).status_code == 400
+    profile = f"{API}/partner/profile/"
+    assert shop.client.patch(profile, {"payout_number": "1", "name": "X"}).status_code == 409
 
 
 def test_shopfront_photo_is_public(shop, client):
@@ -1049,3 +1093,224 @@ def test_shopfront_photo_is_public(shop, client):
     assert shop.client.post(url, {"file": photo()}, format="multipart").data["has_photo"]
     link = client.get(f"{API}/branches/{shop.id}/").json()["photo"]
     assert b"".join(client.get(link).streaming_content).startswith(b"\xff\xd8\xff")
+
+
+def test_laundries_without_a_payment_account_get_payouts(customer, shop, admin):
+    Partner.objects.update(split_account="")
+    order = book(customer, shop)
+    finish_self_service(customer, shop, order)
+    act(customer, order, "complete")
+    payout = prepare_payouts()[0]
+    assert payout.amount == 5100
+    assert prepare_payouts() == []
+    url = f"{API}/admin/payouts/{payout.pk}/paid/"
+    assert admin.post(url, {"transfer_reference": "T1"}).status_code == 200
+    assert admin.post(url, {"transfer_reference": "T1"}).status_code == 409
+    assert owed(earnings(shop.branch.partner)) == {"GHS": 0}
+    assert_books_match()
+
+
+def test_recount_then_simame_decides(customer, shop, admin):
+    order = book(customer, shop, lines=shirts(5))
+    shop.photo(order)
+    shop.count(order, quantity=7)
+    act(customer, order, "recount", status=400)  # A reason is needed.
+    assert act(customer, order, "recount", {"reason": "I brought 5"})["status"] == "recount"
+    act(customer, order, "pay", status=409)
+    assert shop.count(order, quantity=6, status=409)["error"]["code"] == "photo_required"
+    shop.photo(order)
+    assert shop.count(order, quantity=6)["status"] == "awaiting_approval"
+    assert act(customer, order, "recount", {"reason": "Still 5"})["status"] == "disputed"
+    shop.count(order, quantity=9, status=409)
+    assert admin.get(f"{API}/admin/workload/").data["disputes"] == 1
+
+    item = str(Order.objects.get().items.get().pk)
+    url = f"{API}/admin/orders/{order}/count/"
+    response = admin.post(url, {"counts": [{"item": item, "quantity": 5}], "note": "Photo: 5"})
+    assert response.status_code == 200, response.data
+    data = see(customer, order)
+    assert (data["status"], data["total"], data["is_count_final"]) == (
+        "awaiting_approval",
+        2500,
+        True,
+    )
+    assert [count["item_count"] for count in data["counts"]] == [7, 6, 5]
+    act(customer, order, "recount", {"reason": "No"}, status=409)
+    shop.count(order, quantity=9, status=409)
+    pay(customer, order)
+    assert see(customer, order)["status"] == "at_laundry"
+    partner = admin.get(f"{API}/admin/partners/{shop.branch.partner_id}/").data
+    assert (partner["order_count"], partner["questioned_counts"]) == (1, 1)
+
+
+def test_a_laundry_that_never_recounts_goes_to_simame(customer, shop):
+    order = book(customer, shop)
+    shop.photo(order)
+    shop.count(order, quantity=2)
+    act(customer, order, "recount", {"reason": "One suit"})
+    Order.objects.update(answer_by=timezone.now() - timedelta(minutes=1))
+    run_all()
+    assert see(customer, order)["status"] == "disputed"
+
+
+def test_a_laundry_corrects_its_own_count(customer, shop):
+    order = book(customer, shop, lines=shirts(3))
+    shop.photo(order)
+    shop.count(order, quantity=5)
+    assert shop.count(order, quantity=4)["total"] == 2000  # Before payment.
+    old = act(customer, order, "pay")["reference"]
+    shop.count(order, quantity=3)
+    SandboxPaymentProvider().finish(old, True)
+    confirm_payment(old)  # The customer paid the older, higher price.
+    data = see(customer, order)
+    assert (data["status"], data["total"], data["amount_due"]) == ("at_laundry", 1500, 0)
+    assert Refund.objects.get().amount == 500
+
+    data = shop.count(order, quantity=2)  # After payment: too much is returned.
+    assert (data["status"], data["total"]) == ("at_laundry", 1000)
+    data = shop.count(order, quantity=4)  # More needs the customer's yes again.
+    assert data["status"] == "awaiting_approval"
+    assert see(customer, order)["amount_due"] == 1000
+    Order.objects.update(answer_by=timezone.now() - timedelta(minutes=1))
+    run_all()
+    data = see(customer, order)  # No answer: what was paid for is washed.
+    assert (data["status"], data["total"], data["amount_due"]) == ("at_laundry", 1000, 0)
+    shop.do(order, "start")
+    shop.count(order, quantity=3, status=409)
+    assert_books_match()
+
+
+def test_washing_only_some_items(customer, shop):
+    order = book(customer, shop, lines=shirts(5))
+    shop.photo(order)
+    shop.count(order, quantity=7)
+    item = str(Order.objects.get().items.get().pk)
+    act(customer, order, "choose", {"items": [{"item": item, "quantity": 0}]}, status=409)
+    data = act(customer, order, "choose", {"items": [{"item": item, "quantity": 99}]})
+    assert data["total"] == 3500  # Never more than was counted.
+    data = act(customer, order, "choose", {"items": [{"item": item, "quantity": 4}]})
+    assert (data["total"], data["items"][0]["counted_quantity"]) == (2000, 7)
+    pay(customer, order)
+    assert see(customer, order)["status"] == "at_laundry"
+
+
+def test_taking_everything_back(customer, shop):
+    order = book(customer, shop)
+    shop.photo(order)
+    shop.count(order)
+    data = act(customer, order, "take-back")
+    assert (data["status"], data["total"], data["is_unwashed"]) == ("ready", 0, True)
+    assert "washing" not in [step["code"] for step in data["timeline"]]
+    shop.do(order, "collect", {"code": collection_code(), "item_count": 1})
+    act(customer, order, "complete")
+    assert Payment.objects.count() == 0
+    assert_books_match()
+
+
+def test_taking_everything_back_still_pays_for_trips(customer, shop, send_rider, rider):
+    order = book(customer, shop, "simame_rider", "simame_rider")
+    send_rider(order, "inbound").run("accept", "start", "collect", "hand_over")
+    shop.photo(order)
+    shop.count(order)
+    data = act(customer, order, "take-back", {"by_self": True})
+    assert (data["status"], data["total"]) == ("ready", 1200)
+    assert Refund.objects.get().amount == 1200
+    shop.do(order, "collect", {"code": collection_code(), "item_count": 1})
+    act(customer, order, "complete")
+    assert payable(rider) == {"GHS": 1200}
+    assert_books_match()
+
+
+def test_the_laundrys_own_trips_are_paid_before_the_clothes_go_back(customer, shop):
+    order = book(customer, shop, "partner_rider", "partner_rider")
+    shop.photo(order, "collected_from_customer")
+    for action in ("start", "collect"):
+        shop.do(order, "trip", {"direction": "inbound", "action": action, "item_count": 1})
+    shop.photo(order)
+    shop.count(order)
+    data = act(customer, order, "take-back")
+    assert (data["status"], data["amount_due"]) == ("awaiting_approval", 2400)
+    pay(customer, order)
+    assert see(customer, order)["status"] == "ready"
+    # A little is kept back for the payment fee, and paid out when the order completes.
+    assert Payment.objects.get().laundry_amount == 2400 - 47
+
+
+def test_no_answer_to_the_count(customer, shop):
+    order = book(customer, shop, "self_service", "partner_rider")
+    shop.photo(order)
+    shop.count(order)
+    run_all()
+    assert texts("is waiting for you. Washing") == []
+    Order.objects.update(answer_by=timezone.now() + timedelta(hours=11))
+    run_all()
+    run_all()
+    assert len(texts("is waiting for you. Washing")) == 1
+    Order.objects.update(answer_by=timezone.now() - timedelta(minutes=1))
+    run_all()
+    data = see(customer, order)
+    assert (data["status"], data["total"], data["is_unwashed"]) == ("ready", 0, True)
+    assert collection_code()
+
+
+def test_booking_is_limited_because_it_is_free(customer, shop):
+    limit = PlatformSettings.load().max_open_bookings
+    orders = [book(customer, shop) for _ in range(limit)]
+    response = customer.post(f"{API}/orders/", {"quote": quote(customer, shop)["id"]})
+    assert response.data["error"]["code"] == "too_many_bookings"
+    act(customer, orders[0], "cancel")
+    book(customer, shop)
+
+
+def test_a_second_trip_by_the_laundry_is_paid_after_counting(customer, shop):
+    order = book(customer, shop, "partner_rider")
+    shop.do(order, "trip", {"direction": "inbound", "action": "start"})
+    shop.do(order, "trip", {"direction": "inbound", "action": "fail", "reason": "Nobody home"})
+    data = act(customer, order, "retry", {"direction": "inbound"})
+    assert (data["amount_due"], data["handovers"][0]["status"]) == (0, "scheduled")
+    shop.photo(order, "collected_from_customer")
+    for action in ("start", "collect"):
+        shop.do(order, "trip", {"direction": "inbound", "action": action, "item_count": 1})
+    shop.photo(order)
+    shop.count(order)
+    assert see(customer, order)["amount_due"] == 6000 + 2 * 1200
+
+
+class TestPaystackSplit:
+    @pytest.fixture
+    def request_(self, settings):
+        settings.PAYSTACK_SECRET_KEY = "sk_test"
+        with mock.patch("integrations.payments.paystack.requests.request") as fake:
+            fake.return_value.ok = True
+            yield fake
+
+    def test_simame_keeps_an_exact_amount(self, request_):
+        request_.return_value.json.return_value = {
+            "status": True,
+            "data": {"authorization_url": "https://checkout.test"},
+        }
+        PaystackPaymentProvider().start(
+            reference="pay-1",
+            amount=6000,
+            currency="GHS",
+            email="a@b.c",
+            return_url="https://simame.test",
+            split=Split("ACCT_1", 900),
+        )
+        sent = request_.call_args.kwargs["json"]
+        assert (sent["subaccount"], sent["transaction_charge"]) == ("ACCT_1", 900)
+        assert sent["bearer"] == "account"
+
+    def test_an_account_is_created_once_and_then_updated(self, request_):
+        request_.return_value.json.return_value = {
+            "status": True,
+            "data": {"subaccount_code": "ACCT_1"},
+        }
+        details = {"name": "Adom", "network_code": "MTN", "number": "0241234567"}
+        for existing, method in (("", "POST"), ("ACCT_1", "PUT")):
+            code = PaystackPaymentProvider().save_split_account(
+                existing=existing, platform_percent=15, **details
+            )
+            assert code == "ACCT_1"
+            assert request_.call_args.args[0] == method
+            assert request_.call_args.kwargs["json"]["settlement_bank"] == "MTN"
