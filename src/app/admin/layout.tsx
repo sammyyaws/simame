@@ -12,7 +12,11 @@ const copy = text.admin.nav;
 function AdminNav() {
   const work = useWorkload().data;
   const items = [
-    { href: routes.adminOrders, label: copy.orders, count: work?.uncollected },
+    {
+      href: routes.adminOrders,
+      label: copy.orders,
+      count: work && work.uncollected + work.disputes,
+    },
     { href: routes.adminDispatch, label: copy.dispatch, count: work?.dispatch },
     { href: routes.adminClaims, label: copy.claims, count: work?.claims },
     { href: routes.admin, label: copy.partners, count: work?.partners, exact: true },

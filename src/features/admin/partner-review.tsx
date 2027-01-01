@@ -160,6 +160,16 @@ export function PartnerReview() {
             <p>{partner.owner_name || copy.noName}</p>
             <p className="text-ink-muted">{partner.owner_phone}</p>
           </Section>
+          {partner.order_count > 0 && (
+            <Section title={copy.countRecord}>
+              <p>
+                {fill(copy.questioned, {
+                  questioned: partner.questioned_counts,
+                  total: partner.order_count,
+                })}
+              </p>
+            </Section>
+          )}
           <Section title={copy.documents}>
             <RowList>
               {partner.documents.map((document) => (

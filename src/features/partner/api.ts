@@ -54,6 +54,18 @@ export const useUpdatePartner = () =>
     api<Profile>(endpoints.partnerProfile, { method: "PATCH", body }),
   );
 
+export const useSavePaymentAccount = () =>
+  useProfileMutation((body: { network: string; number: string; name: string }) =>
+    api<Profile>(endpoints.partnerPaymentAccount, { method: "POST", body }),
+  );
+
+/** Banks and mobile money networks the payment company can send money to. */
+export const useNetworks = () =>
+  useQuery({
+    queryKey: ["partner", "networks"],
+    queryFn: () => api<{ code: string; name: string }[]>(endpoints.partnerPaymentAccount),
+  });
+
 export const useSubmitPartner = () =>
   useProfileMutation(() => api<Profile>(endpoints.partnerSubmit, { method: "POST" }));
 

@@ -5,7 +5,8 @@ import { useState } from "react";
 import { object } from "yup";
 
 import { AppForm } from "@/components/forms/app-form";
-import { PayoutFields } from "@/components/forms/payout-fields";
+import { SelectField, TextField } from "@/components/forms/fields";
+import { Alert } from "@/components/ui/alert";
 import { ValueRow } from "@/components/ui/line-row";
 import { Pager } from "@/components/ui/pager";
 import { PageHeader, Section } from "@/components/ui/page";
@@ -19,7 +20,7 @@ import type { Earnings } from "@/lib/types";
 import { useSaved } from "@/lib/use-saved";
 import { requiredText } from "@/lib/validation";
 
-import { useUpdatePartner } from "./api";
+import { useNetworks, useSavePaymentAccount } from "./api";
 import { useOwnPartner } from "./partner-area";
 
 const copy = text.earnings;
@@ -31,40 +32,64 @@ const useEarnings = (page: number) =>
     placeholderData: keepPreviousData,
   });
 
-function PayoutAccount() {
+function PaymentAccount() {
   const { payout_network, payout_number, payout_name } = useOwnPartner();
-  const update = useUpdatePartner();
+  const save = useSavePaymentAccount();
   const saved = useSaved();
   return (
     <div className="max-w-md">
-      <AppForm
-        initialValues={{ payout_network, payout_number, payout_name }}
-        schema={object({
-          payout_network: requiredText,
-          payout_number: requiredText,
-          payout_name: requiredText,
-        })}
-        submitLabel={text.common.save}
-        onSubmit={(values) => update.mutateAsync(values).then(() => saved())}
-      >
-        <PayoutFields />
-      </AppForm>
+      <QueryState query={useNetworks()}>
+        {(networks) => (
+          <AppForm
+            initialValues={{
+              network: networks.find(({ name }) => name === payout_network)?.code ?? "",
+              number: payout_number,
+              name: payout_name,
+            }}
+            schema={object({ network: requiredText, number: requiredText, name: requiredText })}
+            submitLabel={text.common.save}
+            onSubmit={(values) => save.mutateAsync(values).then(() => saved(copy.accountSaved))}
+          >
+            <SelectField
+              name="network"
+              label={copy.network}
+              options={networks.map(({ code, name }) => ({ value: code, label: name }))}
+            />
+            <TextField name="number" label={copy.number} inputMode="numeric" autoComplete="off" />
+            <TextField name="name" label={copy.accountName} />
+          </AppForm>
+        )}
+      </QueryState>
     </div>
   );
 }
 
 export function PartnerEarnings() {
+  const { payout_number } = useOwnPartner();
   const [page, setPage] = useState(1);
   return (
     <>
-      <PageHeader title={copy.title} />
+      <PageHeader title={copy.title} intro={copy.direct} />
+      {!payout_number && (
+        <div className="mb-8">
+          <Alert tone="warning">{copy.noAccount}</Alert>
+        </div>
+      )}
       <QueryState query={useEarnings(page)}>
         {(data) => (
           <>
-            {data.balances.map(({ currency, payable, held }) => (
-              <div key={currency} className="mb-8">
-                <p>{copy.payable}</p>
-                <p className="font-display text-4xl font-bold">{formatMoney(payable, currency)}</p>
+            {data.balances.map(({ currency, payable, held, owes }) => (
+              <div key={currency} className="mb-8 space-y-2">
+                {owes > 0 && (
+                  <Alert tone="warning">
+                    {fill(copy.owes, { amount: formatMoney(owes, currency) })}
+                  </Alert>
+                )}
+                {payable > 0 && (
+                  <p>
+                    {copy.payable}: <strong>{formatMoney(payable, currency)}</strong>
+                  </p>
+                )}
                 {held > 0 && (
                   <p className="text-ink-muted">
                     {copy.held}: {formatMoney(held, currency)}
@@ -94,8 +119,8 @@ export function PartnerEarnings() {
                 <Pager data={data} page={page} onChange={setPage} />
               </Section>
             )}
-            <Section title={copy.payouts}>
-              {data.payouts.length ? (
+            {data.payouts.length > 0 && (
+              <Section title={copy.payouts}>
                 <dl className="max-w-xl">
                   {data.payouts.map((payout) => (
                     <ValueRow
@@ -105,15 +130,13 @@ export function PartnerEarnings() {
                     />
                   ))}
                 </dl>
-              ) : (
-                <p className="text-ink-muted">{copy.noPayouts}</p>
-              )}
-            </Section>
+              </Section>
+            )}
           </>
         )}
       </QueryState>
-      <Section title={copy.accountTitle}>
-        <PayoutAccount />
+      <Section title={copy.accountTitle} intro={copy.accountHelp}>
+        <PaymentAccount />
       </Section>
     </>
   );

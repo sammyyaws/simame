@@ -65,7 +65,7 @@ export const base = {
   home: {
     title: "Wash for me. I’ll watch from here.",
     intro:
-      "Simame is Twi for “wash for me”. Pick a laundry you like, pay once, and see every step until your clothes are back.",
+      "Simame is Twi for “wash for me”. Pick a laundry you like, pay once your clothes are counted, and see every step until your clothes are back.",
     registerLaundry: "Register your laundry",
     findLaundry: "Find a laundry",
     seeHow: "See how it works",
@@ -77,6 +77,7 @@ export const base = {
       "Order confirmed",
       "Waiting for your drop-off",
       "Received and counted",
+      "Count agreed and paid",
       "Washing in progress",
       "Ready for collection",
       "Collected",
@@ -86,6 +87,7 @@ export const base = {
       "Rider on the way to you",
       "Clothes on the way to the laundry",
       "Received and counted",
+      "Count agreed and paid",
       "Washing in progress",
       "Clothes ready",
       "Clothes on the way to you",
@@ -96,12 +98,12 @@ export const base = {
     howTitle: "You choose the laundry. Always.",
     how: [
       {
-        title: "One price before you pay",
-        body: "The laundry sets its washing prices. You see them together with any delivery fee, and the total is locked when you pay.",
+        title: "Pay after counting",
+        body: "You see an estimate first, and pay for what the laundry actually counts. Only a Simame rider's trips are paid when you book.",
       },
       {
         title: "Counted in front of you",
-        body: "Clothes are counted and photographed when they change hands. If the count is different, nothing extra is charged unless you approve it.",
+        body: "Clothes are counted and photographed when they change hands. If you do not agree with the count, ask for a recount before you pay.",
       },
       {
         title: "Handed back to the right person",
@@ -110,7 +112,7 @@ export const base = {
     ],
     laundryTitle: "Run a laundry?",
     laundryBody:
-      "Keep your own prices, hours and limits. Simame brings you orders that are already paid for.",
+      "Keep your own prices, hours and limits. Customers pay before you start washing, and your share goes straight to your own account.",
     laundrySteps: [
       "Add your shop and its location",
       "Set your hours, daily limit and prices",
@@ -176,6 +178,10 @@ export const base = {
       documents: { title: "Documents", body: "Send the ones marked as required." },
       branches: { title: "Branch", body: "Add at least one shop with its location." },
       schedule: { title: "Hours and daily limit", body: "Say when each branch is open." },
+      payment_account: {
+        title: "Payment account",
+        body: "Say where your share of each payment should go.",
+      },
       prices: { title: "Prices", body: "Set at least one price in each branch." },
     },
     stepDone: "Done",
@@ -284,6 +290,8 @@ export const base = {
     branches: "Branches",
     noBranches: "No branches yet.",
     missing: "Missing: {steps}",
+    countRecord: "Counts",
+    questioned: "Customers questioned {questioned} of {total} counts.",
     decisionTitle: "Decision",
     reason: "Reason for the laundry",
     decisions: {

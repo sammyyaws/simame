@@ -14,7 +14,7 @@ const copy = text.partnerOrders;
 
 const filters: Record<keyof typeof copy.filters, OrderStatus[]> = {
   incoming: ["confirmed"],
-  here: ["at_laundry", "awaiting_approval", "processing"],
+  here: ["awaiting_approval", "recount", "disputed", "at_laundry", "processing"],
   ready: ["ready"],
   finished: ["completed", "cancelled"],
 };

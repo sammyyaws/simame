@@ -72,15 +72,21 @@ function QuoteReview({
           />
         ))}
         <div className="mt-2 border-t border-line pt-2">
-          <TotalRows totals={quote} />
+          <TotalRows totals={quote} isEstimate />
         </div>
       </dl>
-      <p className="mt-4 text-ink-muted">{copy.priceLocked}</p>
+      <p className="mt-4 text-ink-muted">{copy.estimateHelp}</p>
       <p className="mt-1 mb-6 font-semibold">
         {fill(copy.hold, { time: formatDate(quote.expires_at, laundry.timezone) })}
       </p>
       <div className="flex flex-wrap gap-3">
-        <ActionButton run={go}>{moving ? copy.move : copy.place}</ActionButton>
+        <ActionButton run={go}>
+          {moving
+            ? copy.move
+            : quote.due_now
+              ? fill(copy.placeAndPay, { amount: formatMoney(quote.due_now, quote.currency) })
+              : copy.place}
+        </ActionButton>
         <Button variant="outline" onClick={onChange}>
           {copy.change}
         </Button>

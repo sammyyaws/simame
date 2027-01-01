@@ -15,6 +15,7 @@ export const endpoints = {
   paymentSandbox: "/payments/sandbox/",
   trip: (token: string) => `/trips/${encodeURIComponent(token)}/`,
   claims: "/claims/",
+  partnerPaymentAccount: "/partner/payment-account/",
   partnerEarnings: "/partner/earnings/",
   partnerBranchPhoto: (id: string) => `/partner/branches/${id}/photo/`,
   adminWorkload: "/admin/workload/",

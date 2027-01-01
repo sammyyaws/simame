@@ -17,7 +17,7 @@ import { useOwnPartner } from "./partner-area";
 import { statusTone } from "./status";
 
 const copy = text.partner;
-const STEPS: PartnerStep[] = ["documents", "branches", "schedule", "prices"];
+const STEPS: PartnerStep[] = ["documents", "branches", "schedule", "prices", "payment_account"];
 
 export function Overview() {
   const partner = useOwnPartner();
@@ -31,6 +31,7 @@ export function Overview() {
   const needsPrices = active.find((branch) => !branch.price_count);
   const links: Record<PartnerStep, string> = {
     documents: routes.partnerDocuments,
+    payment_account: routes.partnerEarnings,
     branches: active.length ? routes.partnerBranches : routes.partnerNewBranch,
     schedule: needsSchedule ? routes.partnerSchedule(needsSchedule.id) : routes.partnerBranches,
     prices: needsPrices ? routes.partnerPrices(needsPrices.id) : routes.partnerBranches,

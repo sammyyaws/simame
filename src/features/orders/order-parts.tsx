@@ -3,6 +3,7 @@
 import { ValueRow } from "@/components/ui/line-row";
 import { Section } from "@/components/ui/page";
 import { text } from "@/content";
+import { cx } from "@/lib/cx";
 import { fill, formatDate, weekdayName } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import type { Order, OrderPhoto, PhotoStage, Place, Totals } from "@/lib/types";
@@ -42,7 +43,7 @@ export function Tracking({ order }: { order: Order }) {
   );
 }
 
-export const TotalRows = ({ totals }: { totals: Totals }) => {
+export const TotalRows = ({ totals, isEstimate }: { totals: Totals; isEstimate?: boolean }) => {
   const money = (amount: number) => formatMoney(amount, totals.currency);
   return (
     <>
@@ -53,15 +54,20 @@ export const TotalRows = ({ totals }: { totals: Totals }) => {
       {totals.delivery_total > 0 && (
         <ValueRow label={text.money.delivery} value={money(totals.delivery_total)} />
       )}
-      <ValueRow isStrong label={text.money.total} value={money(totals.total)} />
+      <ValueRow
+        isStrong
+        label={isEstimate ? text.money.estimate : text.money.total}
+        value={money(totals.total)}
+      />
     </>
   );
 };
 
 export function ItemsAndPrice({ order }: { order: Order }) {
-  const isChanged = order.original_total !== order.total && order.status !== "cancelled";
+  const isChanged =
+    order.received_at && order.original_total !== order.total && order.status !== "cancelled";
   return (
-    <Section title={copy.itemsTitle}>
+    <Section title={copy.itemsTitle} intro={order.is_unwashed ? copy.unwashed : undefined}>
       <dl className="max-w-xl">
         {order.items.map((item) => {
           const isDifferent =
@@ -76,7 +82,7 @@ export function ItemsAndPrice({ order }: { order: Order }) {
                   {isDifferent && (
                     <span className="block text-sm font-semibold text-warning">
                       {item.quantity ? "" : `${copy.extra}, `}
-                      {fill(copy.counted, { count: item.counted_quantity ?? 0 })}
+                      {fill(copy.countedLine, { count: item.counted_quantity ?? 0 })}
                     </span>
                   )}
                 </>
@@ -86,7 +92,7 @@ export function ItemsAndPrice({ order }: { order: Order }) {
           );
         })}
         <div className="mt-2 border-t border-line pt-2">
-          <TotalRows totals={order} />
+          <TotalRows totals={order} isEstimate={!order.received_at} />
           {isChanged && (
             <div className="text-ink-muted">
               <ValueRow
@@ -152,7 +158,7 @@ export function PlaceCard({ place }: { place: Place }) {
   );
 }
 
-export const PhotoStrip = ({ photos }: { photos: OrderPhoto[] }) => (
+export const PhotoStrip = ({ photos, isLarge }: { photos: OrderPhoto[]; isLarge?: boolean }) => (
   <ul className="flex flex-wrap gap-3">
     {photos.map((photo) => (
       <li key={photo.id}>
@@ -163,7 +169,10 @@ export const PhotoStrip = ({ photos }: { photos: OrderPhoto[] }) => (
             src={photo.url}
             alt={text.common.photo}
             loading="lazy"
-            className="size-24 rounded-lg border border-line object-cover"
+            className={cx(
+              "rounded-lg border border-line object-cover",
+              isLarge ? "h-56 max-w-full" : "size-24",
+            )}
           />
         </a>
       </li>

@@ -20,6 +20,7 @@ import type { CustomerOrder, Direction, Handover } from "@/lib/types";
 import { useSaved } from "@/lib/use-saved";
 
 import { useCollectionCode, useOrder, useOrderAction, usePay } from "./api";
+import { CheckCount, ConfirmPickup } from "./check-count";
 import { ClaimConversation, ReportProblem } from "./claims";
 import { ItemsAndPrice, Photos, PlaceCard, Tracking } from "./order-parts";
 import { OrderBadge } from "./status";
@@ -63,32 +64,6 @@ function Refused({ order }: Props) {
           done={copy.cancelled}
         >
           {copy.refund}
-        </ActionButton>
-      </div>
-    </Alert>
-  );
-}
-
-function PriceChange({ order }: Props) {
-  const act = useOrderAction("customer", order.id);
-  const change = order.adjustments[0];
-  const time = order.answer_by ? formatDate(order.answer_by, order.branch.timezone) : "";
-  if (order.amount_due > 0)
-    return <PayNow order={order} message={fill(copy.adjustPay, { time })} />;
-  if (!change) return null;
-  const answer = (is_accepted: boolean) => () =>
-    act.mutateAsync({ action: "adjustment", body: { is_accepted } });
-  return (
-    <Alert tone="warning">
-      <h2 className="text-lg">{copy.adjustTitle}</h2>
-      {change.note && <p className="my-2">{change.note}</p>}
-      <p className="my-3 max-w-prose">
-        {fill(copy.adjustHelp, { amount: formatMoney(change.new_total, order.currency), time })}
-      </p>
-      <div className="flex flex-wrap gap-3">
-        <ActionButton run={answer(true)}>{copy.accept}</ActionButton>
-        <ActionButton variant="outline" run={answer(false)}>
-          {copy.refuse}
         </ActionButton>
       </div>
     </Alert>
@@ -176,7 +151,9 @@ function NextStep({ order }: Props) {
       />
     );
   if (order.status === "choosing_laundry") return <Refused order={order} />;
-  if (order.status === "awaiting_approval") return <PriceChange order={order} />;
+  if (order.status === "awaiting_approval") return <CheckCount order={order} />;
+  if (order.status === "recount") return <Alert>{copy.recounting}</Alert>;
+  if (order.status === "disputed") return <Alert>{copy.disputed}</Alert>;
   if (order.status === "cancelled")
     return order.status_reason ? <Alert>{order.status_reason}</Alert> : null;
   if (failed) return <FailedTrip order={order} handover={failed} />;
@@ -187,6 +164,7 @@ function NextStep({ order }: Props) {
         <BigCode>{order.code}</BigCode>
       </Alert>
     );
+  if (order.status === "confirmed") return <ConfirmPickup order={order} />;
   if (order.status === "ready") {
     if (order.finished_at) return hasOpenClaim ? null : <Finish order={order} />;
     if (back?.method === "self_service") return <CollectionCode order={order} />;

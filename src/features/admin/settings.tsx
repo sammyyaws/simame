@@ -23,6 +23,7 @@ import { useAdminChange, useCommissionRules, useSettings, useTeam } from "./oper
 const copy = text.settings;
 const SUPER: Role[] = ["super_administrator"];
 const limits = Object.keys(copy.fields) as (keyof typeof copy.fields)[];
+const MAY_BE_ZERO = ["minimum_payout", "max_recounts"];
 const numbers = [...limits, "minimum_payout"];
 const weekdays = Array.from({ length: 7 }, (_, day) => ({
   value: String(day),
@@ -41,7 +42,7 @@ function Rules() {
           )}
           schema={object(
             Object.fromEntries(
-              numbers.map((name) => [name, wholeNumber(name === "minimum_payout" ? 0 : 1)]),
+              numbers.map((name) => [name, wholeNumber(MAY_BE_ZERO.includes(name) ? 0 : 1)]),
             ),
           )}
           submitLabel={text.common.save}

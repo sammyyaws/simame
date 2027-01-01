@@ -31,6 +31,16 @@ Open http://localhost:3000. With the default settings, sign-in codes appear in t
 
 The map in location forms uses the tiles in `NEXT_PUBLIC_MAP_TILES`. The public OpenStreetMap server suits testing and light use; choose a tile provider before the site gets busy.
 
+## Guides
+
+| Guide | Covers |
+|---|---|
+| [Screens](docs/screens.md) | Every page, who uses it, and the file behind it |
+| [Design and text](docs/design.md) | Colours, light and dark mode, components, languages |
+| [Working on the code](docs/code.md) | How data, forms and actions work, with examples |
+
+How orders and payments work is explained on the `backend` branch, in `docs/`.
+
 ## Checks
 
 ```sh

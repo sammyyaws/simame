@@ -56,7 +56,7 @@ export type Price = { service: string; garment_type: string; amount: number; cur
 export type PriceList = { currency: string; prices: Price[] };
 
 export type PartnerStatus = "draft" | "submitted" | "approved" | "rejected" | "suspended";
-export type PartnerStep = "documents" | "branches" | "schedule" | "prices";
+export type PartnerStep = "documents" | "branches" | "schedule" | "payment_account" | "prices";
 
 export type PartnerDocument = {
   type: string;
@@ -125,6 +125,8 @@ export type AdminPartner = Partner & {
   owner_name: string;
   owner_phone: string;
   branches: (Branch & { prices: Price[] })[];
+  order_count: number;
+  questioned_counts: number;
   available_decisions: { decision: PartnerDecision; needs_reason: boolean }[];
 };
 
@@ -211,6 +213,7 @@ export type Quote = Totals & {
   branch: string;
   scheduled_date: string;
   lines: { service_name: string; garment_name: string; unit_amount: number; quantity: number }[];
+  due_now: number;
   expires_at: string;
 };
 
@@ -220,6 +223,8 @@ export type OrderStatus =
   | "choosing_laundry"
   | "at_laundry"
   | "awaiting_approval"
+  | "recount"
+  | "disputed"
   | "processing"
   | "ready"
   | "completed"
@@ -231,6 +236,7 @@ export type TimelineCode =
   | "rider_to_customer"
   | "to_laundry"
   | "received"
+  | "paid"
   | "washing"
   | "ready_for_collection"
   | "ready"
@@ -286,6 +292,8 @@ export type Handover = {
   latitude: string | null;
   longitude: string | null;
   failure_reason: string;
+  item_count: number | null;
+  count_confirmed_at: string | null;
   retry_pay_by: string | null;
   next_action: RiderAction | null;
 };
@@ -336,17 +344,23 @@ export type Order = OrderSummary &
     status_reason: string;
     items: OrderItem[];
     handovers: Handover[];
-    adjustments: {
+    counts: {
       id: string;
-      status: "pending" | "approved" | "rejected" | "expired";
-      old_total: number;
-      new_total: number;
+      items: { name: string; quantity: number }[];
+      item_count: number;
+      total: number;
       note: string;
+      counted_by: string;
+      created_at: string;
     }[];
     photos: OrderPhoto[];
     claims: Claim[];
     timeline: { code: TimelineCode; at: string | null }[];
     original_total: number;
+    agreed_at: string | null;
+    recounts: number;
+    is_count_final: boolean;
+    is_unwashed: boolean;
     answer_by: string | null;
     confirmed_at: string | null;
     received_at: string | null;
@@ -362,7 +376,11 @@ export type CustomerOrder = Order & {
   review: { rating: number; comment: string; created_at: string } | null;
 };
 
-export type PartnerOrder = Order & { customer_phone: string; refuse_until: string | null };
+export type PartnerOrder = Order & {
+  customer_phone: string;
+  refuse_until: string | null;
+  your_share: number;
+};
 
 export type RefundStatus = "pending" | "processing" | "done" | "failed";
 export type Refund = {
@@ -496,13 +514,13 @@ export type Payout = {
 
 export type Earnings = Page<{
   id: string;
-  kind: "release" | "claim" | "payout";
+  kind: "payment" | "release" | "claim" | "payout";
   order_code: string | null;
   amount: number;
   currency: string;
   created_at: string;
 }> & {
-  balances: { currency: string; payable: number; held: number }[];
+  balances: { currency: string; payable: number; held: number; owes: number }[];
   payouts: Payout[];
 };
 
@@ -540,6 +558,6 @@ export type CommissionRule = {
 };
 
 export type Workload = Record<
-  "partners" | "dispatch" | "claims" | "refunds" | "payouts" | "uncollected",
+  "partners" | "dispatch" | "disputes" | "claims" | "refunds" | "payouts" | "uncollected",
   number
 >;

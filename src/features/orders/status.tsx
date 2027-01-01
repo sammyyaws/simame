@@ -6,6 +6,8 @@ const tones: Partial<Record<OrderStatus, Tone>> = {
   awaiting_payment: "warning",
   choosing_laundry: "danger",
   awaiting_approval: "warning",
+  recount: "warning",
+  disputed: "danger",
   ready: "success",
   completed: "success",
 };

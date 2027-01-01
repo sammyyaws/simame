@@ -15,11 +15,13 @@ import { routes } from "@/config/routes";
 import { text } from "@/content";
 import { useOrder, useOrderAction } from "@/features/orders/api";
 import { ClaimThread } from "@/features/orders/claims";
+import { CountForm } from "@/features/orders/count-form";
 import { OrderList } from "@/features/orders/order-list";
 import {
   ItemsAndPrice,
   PhoneLink,
   Photos,
+  PhotoStrip,
   PlaceCard,
   Tracking,
 } from "@/features/orders/order-parts";
@@ -155,6 +157,59 @@ const History = ({ order }: { order: AdminOrder }) => (
   </Section>
 );
 
+/** When the customer and the laundry still disagree after a recount. */
+function DecideCount({ order }: { order: AdminOrder }) {
+  const action = useOrderAction("admin", order.id);
+  const saved = useSaved();
+  if (order.status !== "disputed") return null;
+  return (
+    <Section title={copy.decideTitle} intro={copy.decideHelp}>
+      <div className="mb-6">
+        <PhotoStrip isLarge photos={order.photos.filter(({ stage }) => stage === "received")} />
+      </div>
+      <div className="max-w-xl">
+        <CountForm
+          order={order}
+          submitLabel={copy.decide}
+          onSubmit={async (body) => {
+            await action.mutateAsync({ action: "count", body });
+            saved(copy.decided);
+          }}
+        />
+      </div>
+    </Section>
+  );
+}
+
+function Counts({ order }: { order: AdminOrder }) {
+  const inbound = order.handovers.find(({ direction }) => direction === "inbound");
+  if (!order.counts.length) return null;
+  return (
+    <Section title={copy.counts}>
+      {inbound?.item_count && (
+        <p className="mb-4">{fill(text.partnerOrders.riderCount, { count: inbound.item_count })}</p>
+      )}
+      <ol className="max-w-xl space-y-3">
+        {order.counts.map((count) => (
+          <li key={count.id}>
+            <p className="font-semibold">
+              {fill(copy.countLine, {
+                count: count.item_count,
+                total: formatMoney(count.total, order.currency),
+              })}
+            </p>
+            <p>{count.items.map(({ name, quantity }) => `${quantity} × ${name}`).join("; ")}</p>
+            <p className="text-ink-muted">
+              {count.counted_by}, {formatDate(count.created_at)}
+              {count.note && `. ${count.note}`}
+            </p>
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
 function Actions({ order }: { order: AdminOrder }) {
   const action = useOrderAction("admin", order.id);
   const saved = useSaved();
@@ -217,6 +272,8 @@ export function AdminOrderPage() {
             <p>{order.customer_name || text.partnerOrders.noName}</p>
             <PhoneLink phone={order.customer_phone} />
           </Section>
+          <DecideCount order={order} />
+          <Counts order={order} />
           <Actions order={order} />
           <Tracking order={order} />
           {order.claims.map((claim) => (

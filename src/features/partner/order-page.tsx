@@ -1,17 +1,15 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { FieldArray } from "formik";
-import { LuPlus, LuTrash2 } from "react-icons/lu";
-import { array, lazy, object } from "yup";
+import { object } from "yup";
 
 import { AppForm } from "@/components/forms/app-form";
-import { SelectField, TextAreaField, TextField } from "@/components/forms/fields";
+import { TextAreaField, TextField } from "@/components/forms/fields";
 import { ReasonForm } from "@/components/forms/reason-form";
 import { ActionButton } from "@/components/ui/action-button";
 import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
+import { ValueRow } from "@/components/ui/line-row";
 import { PageHeader, Section } from "@/components/ui/page";
 import { PhotoButton } from "@/components/ui/photo-button";
 import { QueryState } from "@/components/ui/query-state";
@@ -20,6 +18,7 @@ import { text } from "@/content";
 import { useCatalogue } from "@/features/catalogue/api";
 import { useAddPhoto, useOrder, useOrderAction } from "@/features/orders/api";
 import { ClaimConversation } from "@/features/orders/claims";
+import { CountForm, extraValue } from "@/features/orders/count-form";
 import {
   ItemsAndPrice,
   PhoneLink,
@@ -29,6 +28,7 @@ import {
 } from "@/features/orders/order-parts";
 import { OrderBadge } from "@/features/orders/status";
 import { fill, formatDate, formatDay, mapLink } from "@/lib/format";
+import { formatMoney } from "@/lib/money";
 import type { Handover, PartnerOrder, PhotoStage, RiderAction } from "@/lib/types";
 import { useSaved } from "@/lib/use-saved";
 import { requiredText, wholeNumber } from "@/lib/validation";
@@ -60,20 +60,7 @@ function StagePhotos({ order, stage }: Props & { stage: PhotoStage }) {
 
 // --- Counting
 
-type ReceiveValues = {
-  counts: Record<string, string>;
-  extras: { item: string; quantity: string }[];
-  note: string;
-};
-
-const receiveSchema = lazy(({ counts }: ReceiveValues) =>
-  object({
-    counts: object(Object.fromEntries(Object.keys(counts).map((id) => [id, wholeNumber(0)]))),
-    extras: array().of(object({ item: requiredText, quantity: wholeNumber(1) })),
-  }),
-);
-
-/** Priced items that are not on the order. Each value joins the service and the garment. */
+/** Priced items that are not on the order. */
 function useExtraOptions(order: PartnerOrder) {
   const prices = usePrices(order.branch.id).data?.prices ?? [];
   const catalogue = useCatalogue().data;
@@ -85,7 +72,7 @@ function useExtraOptions(order: PartnerOrder) {
         ),
     )
     .map(({ service, garment_type }) => ({
-      value: `${service} ${garment_type}`,
+      value: extraValue(service, garment_type),
       label: [
         catalogue?.garment_types.find(({ id }) => id === garment_type)?.name,
         catalogue?.services.find(({ id }) => id === service)?.name,
@@ -93,93 +80,60 @@ function useExtraOptions(order: PartnerOrder) {
     }));
 }
 
-function Receive({ order }: Props) {
+function Count({
+  order,
+  help,
+  label,
+  isPrefilled,
+}: Props & { help: string; label: string; isPrefilled?: boolean }) {
   const act = useAct(order);
-  const options = useExtraOptions(order);
+  const inbound = order.handovers.find(({ direction }) => direction === "inbound");
   return (
     <div className="max-w-xl">
-      <p className="mb-5 text-ink-muted">{copy.receiveHelp}</p>
-      <AppForm<ReceiveValues>
-        initialValues={{
-          counts: Object.fromEntries(order.items.map(({ id }) => [id, ""])),
-          extras: [],
-          note: "",
-        }}
-        schema={receiveSchema}
-        submitLabel={copy.receive}
-        onSubmit={({ counts, extras, note }) =>
-          act(
-            "receive",
-            {
-              note,
-              counts: Object.entries(counts).map(([item, count]) => ({
-                item,
-                quantity: Number(count),
-              })),
-              extras: extras.map(({ item, quantity }) => {
-                const [service, garment_type] = item.split(" ");
-                return { service, garment_type, quantity: Number(quantity) };
-              }),
-            },
-            copy.received,
-          )
-        }
+      <p className="mb-5 text-ink-muted">{help}</p>
+      {inbound?.item_count && (
+        <p className="mb-5 font-semibold">{fill(copy.riderCount, { count: inbound.item_count })}</p>
+      )}
+      <CountForm
+        key={order.counts.length}
+        order={order}
+        submitLabel={label}
+        extraOptions={useExtraOptions(order)}
+        isPrefilled={isPrefilled}
+        onSubmit={(body) => act("count", body, copy.received)}
       >
-        {({ extras }) => (
-          <>
-            {order.items.map((item) => (
-              <TextField
-                key={item.id}
-                name={`counts.${item.id}`}
-                label={fill(copy.countOf, {
-                  item: `${item.garment_name}, ${item.service_name}`,
-                  count: item.quantity,
-                })}
-                inputMode="numeric"
-                className="max-w-sm"
-              />
-            ))}
-            <FieldArray name="extras">
-              {({ push, remove }) => (
-                <div className="space-y-4">
-                  {extras.length > 0 && <h3 className="text-lg">{copy.extraTitle}</h3>}
-                  {extras.map((_, index) => (
-                    <div key={index} className="grid grid-cols-[1fr_6rem_auto] items-start gap-3">
-                      <SelectField
-                        name={`extras.${index}.item`}
-                        label={copy.extraItem}
-                        options={options}
-                      />
-                      <TextField
-                        name={`extras.${index}.quantity`}
-                        label={copy.extraCount}
-                        inputMode="numeric"
-                      />
-                      <Button
-                        variant="outline"
-                        className="mt-7"
-                        aria-label={text.common.remove}
-                        onClick={() => remove(index)}
-                      >
-                        <LuTrash2 aria-hidden />
-                      </Button>
-                    </div>
-                  ))}
-                  {options.length > 0 && (
-                    <Button variant="outline" onClick={() => push({ item: "", quantity: "" })}>
-                      <LuPlus aria-hidden />
-                      {copy.addExtra}
-                    </Button>
-                  )}
-                </div>
-              )}
-            </FieldArray>
-            <StagePhotos order={order} stage="received" />
-            <TextAreaField name="note" label={copy.note} optional />
-          </>
-        )}
-      </AppForm>
+        <StagePhotos order={order} stage="received" />
+      </CountForm>
     </div>
+  );
+}
+
+const CorrectCount = ({ order }: Props) =>
+  order.is_count_final ? null : (
+    <Disclosure label={copy.correct}>
+      <Count order={order} help={copy.correctHelp} label={copy.correct} isPrefilled />
+    </Disclosure>
+  );
+
+/** Shown when the customer pays for fewer items than were counted. */
+function WashOnly({ order }: Props) {
+  const partly = order.items.filter((item) => item.billed_quantity < (item.counted_quantity ?? 0));
+  if (!partly.length) return null;
+  return (
+    <Alert tone="warning">
+      <p className="font-semibold">{copy.washOnlyTitle}</p>
+      <ul>
+        {partly.map((item) => (
+          <li key={item.id}>
+            {fill(copy.washOnly, {
+              item: `${item.garment_name}, ${item.service_name}`,
+              billed: item.billed_quantity,
+              rest: (item.counted_quantity ?? 0) - item.billed_quantity,
+            })}
+          </li>
+        ))}
+      </ul>
+    </Alert>
   );
 }
 
@@ -316,7 +270,7 @@ function NextStep({ order }: Props) {
       <div className="space-y-6">
         {inbound.next_action && <OwnTrip order={order} handover={inbound} />}
         {isHere ? (
-          <Receive order={order} />
+          <Count order={order} help={copy.receiveHelp} label={copy.receive} />
         ) : (
           !inbound.next_action && <Alert>{inbound.failure_reason || copy.waitingRider}</Alert>
         )}
@@ -324,12 +278,32 @@ function NextStep({ order }: Props) {
       </div>
     );
   }
-  if (order.status === "awaiting_approval") return <Alert>{copy.waitingAnswer}</Alert>;
+  if (order.status === "awaiting_approval")
+    return (
+      <div className="space-y-4">
+        <Alert>{copy.waitingAnswer}</Alert>
+        {!order.is_unwashed && <CorrectCount order={order} />}
+      </div>
+    );
+  if (order.status === "recount")
+    return (
+      <div className="space-y-6">
+        <Alert tone="warning">
+          <h2 className="text-lg">{copy.recountTitle}</h2>
+        </Alert>
+        <Count order={order} help={copy.recountHelp} label={copy.receive} />
+      </div>
+    );
+  if (order.status === "disputed") return <Alert>{copy.disputed}</Alert>;
   if (order.status === "at_laundry" || order.status === "processing")
     return (
       <div className="space-y-4">
+        <WashOnly order={order} />
         {order.status === "at_laundry" ? (
-          <ActionButton run={() => act("start", {}, copy.started)}>{copy.start}</ActionButton>
+          <>
+            <ActionButton run={() => act("start", {}, copy.started)}>{copy.start}</ActionButton>
+            <CorrectCount order={order} />
+          </>
         ) : (
           <ActionButton run={() => act("ready", {}, copy.markedReady)}>{copy.ready}</ActionButton>
         )}
@@ -342,12 +316,16 @@ function NextStep({ order }: Props) {
       return (
         <div className="max-w-sm">
           <h2 className="mb-4 text-xl">{copy.collectTitle}</h2>
+          {order.is_unwashed && <p className="mb-4 font-semibold">{copy.unwashed}</p>}
           <AppForm
-            initialValues={{ code: "" }}
-            schema={object({ code: requiredText })}
+            initialValues={{ code: "", item_count: "" }}
+            schema={object({ code: requiredText, item_count: wholeNumber(1) })}
             submitLabel={copy.collect}
-            onSubmit={({ code }) => act("collect", { code: code.trim() }, copy.collected)}
+            onSubmit={({ code, item_count }) =>
+              act("collect", { code: code.trim(), item_count: Number(item_count) }, copy.collected)
+            }
           >
+            <TextField name="item_count" label={copy.returnCount} inputMode="numeric" />
             <TextField
               name="code"
               label={copy.collectCode}
@@ -376,6 +354,13 @@ export function PartnerOrderPage() {
           <div className="mb-10 empty:hidden">
             <NextStep order={order} />
           </div>
+          <dl className="mb-8 max-w-xl">
+            <ValueRow
+              isStrong
+              label={order.received_at ? copy.share : copy.shareEstimate}
+              value={formatMoney(order.your_share, order.currency)}
+            />
+          </dl>
           <Section title={copy.customer}>
             <p>{order.customer_name || copy.noName}</p>
             <PhoneLink phone={order.customer_phone} />
