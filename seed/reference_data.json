@@ -1,4 +1,5 @@
 {
+  "default_commission_rate": "15.00",
   "countries": [
     {
       "code": "GH",
@@ -24,7 +25,8 @@
                 "road_factor": "1.30",
                 "max_distance_km": "8.00",
                 "minimum_order": 0,
-                "express_charge": 0,
+                "express_charge": 1000,
+                "compensation_cap": 20000,
                 "rider_commission_rate": "0.00",
                 "distance_bands": [
                   {"up_to_km": "2.00", "fee": 800},

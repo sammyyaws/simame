@@ -14,6 +14,7 @@ from .models import Branch, Partner
 from .serializers import (
     AdminPartnerListSerializer,
     AdminPartnerSerializer,
+    BranchPhotoSerializer,
     BranchSerializer,
     DecisionSerializer,
     DocumentUploadSerializer,
@@ -24,10 +25,14 @@ from .serializers import (
 from .services import (
     decide_partner,
     ensure_editable,
+    save_branch_photo,
     save_document,
     set_schedule,
     submit_partner,
 )
+
+# These can change at any time, even after the application is locked.
+PAYOUT_FIELDS = {"payout_network", "payout_number", "payout_name"}
 
 
 class OwnPartnerMixin:
@@ -62,7 +67,8 @@ class PartnerProfileView(OwnPartnerMixin, APIView):
 
     def patch(self, request):
         partner = self.get_partner()
-        ensure_editable(partner)
+        if not set(request.data) <= PAYOUT_FIELDS:
+            ensure_editable(partner)
         serializer = PartnerSerializer(partner, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         return self.partner_response(serializer.save())
@@ -112,6 +118,14 @@ class PartnerBranchViewSet(OwnPartnerMixin, viewsets.ModelViewSet):
         values = dict(serializer.validated_data)
         set_schedule(branch, special_days=values.pop("upcoming_special_days"), **values)
         return Response(self.get_serializer(self.get_object()).data)
+
+    @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
+    def photo(self, request, pk=None):
+        branch = self.get_object()
+        serializer = BranchPhotoSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        save_branch_photo(branch, serializer.validated_data["file"])
+        return Response(self.get_serializer(branch).data)
 
     @action(detail=True, methods=["get", "put"])
     def prices(self, request, pk=None):

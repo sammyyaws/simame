@@ -1,0 +1,48 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+
+class PaymentProviderError(Exception):
+    """The payment company could not be reached or refused the request."""
+
+
+@dataclass(frozen=True)
+class Charge:
+    """What the payment company says happened. `state` is paid, pending or failed."""
+
+    state: str
+    amount: int = 0
+    currency: str = ""
+    fee: int = 0
+
+
+@dataclass(frozen=True)
+class WebhookNotice:
+    """What a notification is about. It is only a hint: payments are always checked again."""
+
+    payment_reference: str = ""
+    refund_reference: str = ""
+    refund_state: str = ""  # done or failed
+
+
+class PaymentProvider(ABC):
+    """To add a payment company, subclass this and point PAYMENT_PROVIDER at the new class."""
+
+    name: str
+    takes_real_money = True
+
+    @abstractmethod
+    def start(self, *, reference, amount, currency, email, return_url) -> str:
+        """Return the address of the checkout page."""
+
+    @abstractmethod
+    def check(self, reference) -> Charge:
+        """Ask the payment company for the truth about one payment."""
+
+    @abstractmethod
+    def refund(self, *, payment_reference, reference, amount) -> bool:
+        """Ask for a refund. Return True if it is already finished. Safe to repeat."""
+
+    @abstractmethod
+    def read_webhook(self, headers, body: bytes) -> WebhookNotice | None:
+        """Verify the signature and read the notice. Return None if it is not genuine."""

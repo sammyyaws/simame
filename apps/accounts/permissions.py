@@ -12,5 +12,9 @@ class HasRole(BasePermission):
         return request.user.is_authenticated and request.user.has_role(*self.roles)
 
 
+class IsSuperAdministrator(HasRole):
+    roles = (RoleCode.SUPER_ADMINISTRATOR,)
+
+
 class IsAdministrator(HasRole):
     roles = (RoleCode.ADMINISTRATOR, RoleCode.SUPER_ADMINISTRATOR)

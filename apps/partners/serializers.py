@@ -4,9 +4,9 @@ from apps.accounts.fields import PhoneField
 from apps.catalogue.models import GarmentType, Service
 from apps.catalogue.serializers import BranchPriceSerializer
 from common.private_files import private_file_url
+from common.uploads import DOCUMENT_SIGNATURES, upload_rules, validate_document, validate_photo
 from common.validators import first_duplicate
 
-from .files import document_rules, validate_document
 from .models import Branch, BranchCapacity, BranchHours, DocumentType, Partner
 from .services import TRANSITIONS, Decision, available_decisions, missing_steps
 
@@ -79,14 +79,35 @@ class BranchSerializer(serializers.ModelSerializer):
             "latitude",
             "longitude",
             "is_active",
+            "turnaround_hours",
+            "express_hours",
+            "offers_self_service",
+            "offers_partner_rider",
+            "offers_simame_rider",
+            "partner_delivery_fee",
+            "has_photo",
             "schedule",
             "price_count",
         ]
+        extra_kwargs = {
+            "turnaround_hours": {"min_value": 1},
+            "express_hours": {"min_value": 1},
+        }
 
     def validate(self, attrs):
         def value(name):
             return attrs.get(name, getattr(self.instance, name, None))
 
+        options = ("offers_self_service", "offers_partner_rider", "offers_simame_rider")
+        if self.instance and not any(value(option) for option in options):
+            raise serializers.ValidationError(
+                {"offers_self_service": ["Offer at least one way to hand over clothes."]}
+            )
+        express, usual = value("express_hours"), value("turnaround_hours")
+        if express and usual and express >= usual:
+            raise serializers.ValidationError(
+                {"express_hours": ["Express must be faster than the usual time."]}
+            )
         city = value("city")
         if "city" in attrs:
             if city.region.country_id != self.context["partner"].country_id:
@@ -99,6 +120,10 @@ class BranchSerializer(serializers.ModelSerializer):
                 {"latitude": [f"This location is outside {city.name}. Check the pin."]}
             )
         return attrs
+
+
+class BranchPhotoSerializer(serializers.Serializer):
+    file = serializers.FileField(validators=[validate_photo])
 
 
 class PriceListSerializer(serializers.Serializer):
@@ -131,6 +156,9 @@ class PartnerSerializer(serializers.ModelSerializer):
             "phone",
             "email",
             "country",
+            "payout_network",
+            "payout_number",
+            "payout_name",
             "status",
             "status_reason",
             "is_editable",
@@ -166,7 +194,7 @@ class PartnerSerializer(serializers.ModelSerializer):
         ]
 
     def get_document_rules(self, partner) -> dict:
-        return document_rules()
+        return upload_rules(DOCUMENT_SIGNATURES)
 
     def get_missing_steps(self, partner) -> list[str]:
         return missing_steps(partner)

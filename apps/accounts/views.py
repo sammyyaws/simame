@@ -2,15 +2,25 @@ from django.conf import settings
 from django.contrib.auth import login, logout
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
-from rest_framework import status
+from rest_framework import status, viewsets
 from rest_framework.generics import UpdateAPIView
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .serializers import LoginCodeRequestSerializer, LoginCodeVerifySerializer, UserSerializer
-from .services import send_login_code, verify_login_code
+from common.api import InputMixin
+
+from .models import Address, User
+from .permissions import IsAdministrator, IsSuperAdministrator
+from .serializers import (
+    AddressSerializer,
+    AdministratorSerializer,
+    LoginCodeRequestSerializer,
+    LoginCodeVerifySerializer,
+    UserSerializer,
+)
+from .services import send_login_code, set_administrator, verify_login_code
 
 
 def session_payload(user):
@@ -68,3 +78,28 @@ class MeView(UpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+class AddressViewSet(viewsets.ModelViewSet):
+    pagination_class = None
+    serializer_class = AddressSerializer
+
+    def get_queryset(self):
+        return Address.objects.filter(user=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+
+class AdministratorView(InputMixin, APIView):
+    """A super administrator chooses who is in the admin team."""
+
+    permission_classes = [IsSuperAdministrator]
+
+    def get(self, request):
+        team = User.objects.filter(roles__code__in=IsAdministrator.roles).distinct()
+        return Response(UserSerializer(team.prefetch_related("roles"), many=True).data)
+
+    def post(self, request):
+        set_administrator(**self.read(AdministratorSerializer), actor=request.user)
+        return self.get(request)

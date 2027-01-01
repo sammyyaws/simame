@@ -2,7 +2,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from .fields import PhoneField
-from .models import User
+from .models import Address, User
 
 
 class LoginCodeRequestSerializer(serializers.Serializer):
@@ -11,6 +11,14 @@ class LoginCodeRequestSerializer(serializers.Serializer):
 
 class LoginCodeVerifySerializer(LoginCodeRequestSerializer):
     code = serializers.RegexField(rf"^\d{{{settings.LOGIN_CODE_LENGTH}}}$")
+
+
+class AddressSerializer(serializers.ModelSerializer):
+    phone = PhoneField()
+
+    class Meta:
+        model = Address
+        fields = ["id", "label", "phone", "address", "landmark", "latitude", "longitude"]
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -23,3 +31,8 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_roles(self, user) -> list[str]:
         return sorted(user.role_codes)
+
+
+class AdministratorSerializer(serializers.Serializer):
+    phone = PhoneField()
+    is_administrator = serializers.BooleanField()

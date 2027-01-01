@@ -1,20 +1,18 @@
-import secrets
 from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
-from django.utils.crypto import constant_time_compare, salted_hmac
 
+from common.audit import record_audit
+from common.codes import hash_secret, random_digits, secret_matches
 from common.exceptions import BusinessRuleError, ServiceUnavailableError
 from integrations.sms import SmsDeliveryError, get_sms_provider
 
-from .models import LoginCode, User
+from .models import LoginCode, RoleCode, User
 
-
-def _hash_code(phone, code):
-    return salted_hmac("accounts.login-code", f"{phone}:{code}", algorithm="sha256").hexdigest()
+LOGIN_PURPOSE = "login-code"
 
 
 def send_login_code(phone):
@@ -33,10 +31,10 @@ def send_login_code(phone):
             "too_many_codes",
         )
 
-    code = "".join(secrets.choice("0123456789") for _ in range(settings.LOGIN_CODE_LENGTH))
+    code = random_digits(settings.LOGIN_CODE_LENGTH)
     LoginCode.objects.create(
         phone=phone,
-        code_hash=_hash_code(phone, code),
+        code_hash=hash_secret(LOGIN_PURPOSE, f"{phone}:{code}"),
         expires_at=now + timedelta(seconds=settings.LOGIN_CODE_TTL_SECONDS),
     )
     minutes = settings.LOGIN_CODE_TTL_SECONDS // 60
@@ -68,7 +66,7 @@ def _use_code(phone, code):
         ):
             return False
         login_code.attempts += 1
-        matches = constant_time_compare(login_code.code_hash, _hash_code(phone, code))
+        matches = secret_matches(LOGIN_PURPOSE, f"{phone}:{code}", login_code.code_hash)
         if matches:
             login_code.used_at = timezone.now()
         login_code.save(update_fields=["attempts", "used_at", "updated_at"])
@@ -86,3 +84,25 @@ def verify_login_code(phone, code):
     if not user.is_active:
         raise BusinessRuleError("This account is closed. Contact support.", "account_closed")
     return user
+
+
+@transaction.atomic
+def set_administrator(phone, is_administrator, *, actor):
+    """Add someone to the admin team or take them out. Super administrators stay."""
+    user = User.objects.filter(phone=phone).first()
+    if user is None:
+        if not is_administrator:
+            return
+        user = User.objects.create_user(phone)
+    before = {"roles": sorted(user.role_codes)}
+    if is_administrator:
+        user.grant_role(RoleCode.ADMINISTRATOR)
+    else:
+        user.revoke_role(RoleCode.ADMINISTRATOR)
+    record_audit(
+        actor=actor,
+        action="user.administrator_changed",
+        target=user,
+        before=before,
+        after={"roles": sorted(user.role_codes)},
+    )

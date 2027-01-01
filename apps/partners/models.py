@@ -1,15 +1,24 @@
-import uuid
-from datetime import datetime
-from pathlib import Path
-from zoneinfo import ZoneInfo
-
+from django.apps import apps
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 
 from apps.locations.models import City, Country
 from common.models import BaseModel
+from common.time import local_now
+from common.uploads import random_name
 from common.validators import LATITUDE, LONGITUDE
+
+
+class PayoutDetails(models.Model):
+    """Where earnings are sent. Shared by laundries and riders."""
+
+    payout_network = models.CharField(max_length=60, blank=True)
+    payout_number = models.CharField(max_length=40, blank=True)
+    payout_name = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        abstract = True
 
 
 class DocumentType(BaseModel):
@@ -38,7 +47,7 @@ class PartnerStatus(models.TextChoices):
     SUSPENDED = "suspended", "Suspended"
 
 
-class Partner(BaseModel):
+class Partner(PayoutDetails, BaseModel):
     EDITABLE_STATUSES = (PartnerStatus.DRAFT, PartnerStatus.REJECTED)
 
     owner = models.OneToOneField(
@@ -68,9 +77,11 @@ class Partner(BaseModel):
 
 
 def document_path(document, filename):
-    """Never keep the uploaded name: it can carry personal details."""
-    suffix = Path(filename).suffix.lower()
-    return f"partners/{document.partner_id}/documents/{uuid.uuid4().hex}{suffix}"
+    return f"partners/{document.partner_id}/documents/{random_name(filename)}"
+
+
+def branch_photo_path(branch, filename):
+    return f"partners/{branch.partner_id}/branches/{random_name(filename)}"
 
 
 class Document(BaseModel):
@@ -87,6 +98,22 @@ class Document(BaseModel):
         return f"{self.type} for {self.partner}"
 
 
+class BranchQuerySet(models.QuerySet):
+    def bookable(self):
+        """Branches customers can order from."""
+        return self.filter(
+            partner__status=PartnerStatus.APPROVED,
+            is_active=True,
+            city__accepts_orders=True,
+            daily_capacity__isnull=False,
+        ).filter(
+            models.Exists(BranchHours.objects.filter(branch=models.OuterRef("pk"))),
+            models.Exists(
+                apps.get_model("catalogue.BranchPrice").objects.filter(branch=models.OuterRef("pk"))
+            ),
+        )
+
+
 class Branch(BaseModel):
     partner = models.ForeignKey(Partner, on_delete=models.CASCADE, related_name="branches")
     city = models.ForeignKey(City, on_delete=models.PROTECT, related_name="branches")
@@ -100,6 +127,17 @@ class Branch(BaseModel):
         null=True, blank=True, validators=[MinValueValidator(1)]
     )
     is_active = models.BooleanField(default=True)
+    photo = models.FileField(upload_to=branch_photo_path, blank=True)
+
+    turnaround_hours = models.PositiveSmallIntegerField(default=48)
+    express_hours = models.PositiveSmallIntegerField(null=True, blank=True)
+    offers_self_service = models.BooleanField(default=True)
+    offers_partner_rider = models.BooleanField(default=False)
+    offers_simame_rider = models.BooleanField(default=False)
+    # Empty means the city's fee applies to the laundry's own rider too.
+    partner_delivery_fee = models.PositiveIntegerField(null=True, blank=True)
+
+    objects = BranchQuerySet.as_manager()
 
     class Meta:
         ordering = ["created_at"]
@@ -114,7 +152,11 @@ class Branch(BaseModel):
 
     @property
     def today(self):
-        return datetime.now(ZoneInfo(self.city.timezone)).date()
+        return local_now(self.city.timezone).date()
+
+    @property
+    def has_photo(self):
+        return bool(self.photo)
 
     @property
     def upcoming_special_days(self):

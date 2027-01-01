@@ -70,6 +70,7 @@ class CityPricing(BaseModel):
     max_distance_km = models.DecimalField(max_digits=5, decimal_places=2, validators=POSITIVE)
     minimum_order = models.PositiveIntegerField(default=0)
     express_charge = models.PositiveIntegerField(default=0)
+    compensation_cap = models.PositiveIntegerField(default=0)
     rider_commission_rate = models.DecimalField(
         max_digits=5, decimal_places=2, default=0, validators=PERCENTAGE
     )

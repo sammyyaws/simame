@@ -121,6 +121,12 @@ def decide_partner(partner, decision, *, actor, reason=""):
     return partner
 
 
+def delete_after_commit(stored):
+    """Remove a replaced file, but only once the new one is safely saved."""
+    storage, name = stored.storage, stored.name
+    transaction.on_commit(lambda: storage.delete(name))
+
+
 @transaction.atomic
 def save_document(partner, *, type, file):
     """Keep one file per document type; the replaced file is removed from storage."""
@@ -128,13 +134,20 @@ def save_document(partner, *, type, file):
     ensure_editable(partner)
     document = Document.objects.filter(partner=partner, type=type).first()
     if document:
-        storage, old_name = document.file.storage, document.file.name
-        transaction.on_commit(lambda: storage.delete(old_name))
+        delete_after_commit(document.file)
     else:
         document = Document(partner=partner, type=type)
     document.file = file
     document.save()
     return document
+
+
+@transaction.atomic
+def save_branch_photo(branch, file):
+    if branch.photo:
+        delete_after_commit(branch.photo)
+    branch.photo = file
+    branch.save(update_fields=["photo", "updated_at"])
 
 
 @transaction.atomic

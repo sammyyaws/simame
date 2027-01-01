@@ -37,6 +37,10 @@ INSTALLED_APPS = [
     "apps.locations",
     "apps.catalogue",
     "apps.partners",
+    "apps.orders",
+    "apps.logistics",
+    "apps.payments",
+    "apps.support",
 ]
 
 MIDDLEWARE = [
@@ -105,6 +109,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "login_code": env("THROTTLE_LOGIN_CODE", default="20/hour"),
         "login_verify": env("THROTTLE_LOGIN_VERIFY", default="60/hour"),
+        "trip": env("THROTTLE_TRIP", default="300/hour"),
     },
     "EXCEPTION_HANDLER": "common.exceptions.exception_handler",
     "NUM_PROXIES": env.int("NUM_PROXIES", default=1),
@@ -129,10 +134,36 @@ DEFAULT_PHONE_REGION = env("DEFAULT_PHONE_REGION", default="GH")
 SMS_PROVIDER = env("SMS_PROVIDER", default="integrations.sms.console.ConsoleSmsProvider")
 SMS_SENDER_NAME = env("SMS_SENDER_NAME", default="Simame")
 
+# Payments: "sandbox" takes no real money and is for development only.
+PAYMENT_PROVIDER = env(
+    "PAYMENT_PROVIDER", default="integrations.payments.sandbox.SandboxPaymentProvider"
+)
+PAYMENT_TIMEOUT_SECONDS = env.int("PAYMENT_TIMEOUT_SECONDS", default=20)
+# Payment companies need an email; this domain is used for customers who gave none.
+PAYMENT_EMAIL_DOMAIN = env("PAYMENT_EMAIL_DOMAIN", default="customers.invalid")
+PAYSTACK_URL = env("PAYSTACK_URL", default="https://api.paystack.co")
+PAYSTACK_SECRET_KEY = env("PAYSTACK_SECRET_KEY", default="")
+PAYSTACK_WEBHOOK_SECRET = env("PAYSTACK_WEBHOOK_SECRET", default="")
+SANDBOX_FEE_PERCENT = env.float("SANDBOX_FEE_PERCENT", default=1.95)
+
+# --- Orders ---------------------------------------------------------------------------
+
+FRONTEND_URL = env("FRONTEND_URL")
+MAP_LINK = env(
+    "MAP_LINK", default="https://www.google.com/maps/dir/?api=1&destination={latitude},{longitude}"
+)
+ORDER_CODE_LENGTH = env.int("ORDER_CODE_LENGTH", default=6)
+COLLECTION_CODE_LENGTH = env.int("COLLECTION_CODE_LENGTH", default=6)
+COLLECTION_CODE_MAX_ATTEMPTS = env.int("COLLECTION_CODE_MAX_ATTEMPTS", default=5)
+# Days after "ready" when an uncollected order gets a reminder; the last one also flags it.
+UNCOLLECTED_REMINDER_DAYS = env.list("UNCOLLECTED_REMINDER_DAYS", cast=int, default=[1, 3, 7])
+SMS_MAX_ATTEMPTS = env.int("SMS_MAX_ATTEMPTS", default=3)
+DUE_TASKS_SECONDS = env.int("DUE_TASKS_SECONDS", default=60)
+
 # --- Private files -----------------------------------------------------------------------
 
 PRIVATE_FILE_LINK_SECONDS = env.int("PRIVATE_FILE_LINK_SECONDS", default=300)
-DOCUMENT_MAX_BYTES = env.int("DOCUMENT_MAX_BYTES", default=5 * 1024 * 1024)
+UPLOAD_MAX_BYTES = env.int("UPLOAD_MAX_BYTES", default=5 * 1024 * 1024)
 
 # --- Logging ------------------------------------------------------------------------------
 

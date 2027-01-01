@@ -2,6 +2,7 @@ from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.db import models
 
 from common.models import BaseModel
+from common.validators import LATITUDE, LONGITUDE
 
 
 class RoleCode(models.TextChoices):
@@ -47,6 +48,10 @@ class User(BaseModel, AbstractBaseUser):
         Role.objects.get_or_create(user=self, code=code)
         self.__dict__.pop("_role_codes", None)
 
+    def revoke_role(self, code):
+        self.roles.filter(code=code).delete()
+        self.__dict__.pop("_role_codes", None)
+
 
 class Role(BaseModel):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="roles")
@@ -57,6 +62,25 @@ class Role(BaseModel):
 
     def __str__(self):
         return f"{self.user} is {self.code}"
+
+
+class Address(BaseModel):
+    """A saved place where clothes are picked up or brought back."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="addresses")
+    label = models.CharField(max_length=60)
+    phone = models.CharField(max_length=16)
+    address = models.CharField(max_length=200)
+    landmark = models.CharField(max_length=200)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, validators=LATITUDE)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, validators=LONGITUDE)
+
+    class Meta:
+        ordering = ["label"]
+        verbose_name_plural = "addresses"
+
+    def __str__(self):
+        return self.label
 
 
 class LoginCode(BaseModel):

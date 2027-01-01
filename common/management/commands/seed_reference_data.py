@@ -8,6 +8,7 @@ from django.db import transaction
 from apps.catalogue.models import GarmentType, Service
 from apps.locations.models import City, CityPricing, Country, DistanceBand, Region
 from apps.partners.models import DocumentType
+from apps.payments.models import CommissionRule
 
 
 class Command(BaseCommand):
@@ -22,6 +23,9 @@ class Command(BaseCommand):
     def handle(self, *args, file, **options):
         data = json.loads(file.read_text(encoding="utf-8"))
 
+        CommissionRule.objects.get_or_create(
+            city=None, partner=None, defaults={"rate": data["default_commission_rate"]}
+        )
         for country_data in data["countries"]:
             self._country(country_data)
         for model, key in ((Service, "services"), (GarmentType, "garment_types")):

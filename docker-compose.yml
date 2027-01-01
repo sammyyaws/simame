@@ -17,10 +17,26 @@ services:
     volumes:
       - .:/app
       - private_media:/data/private_media
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/api/v1/health/')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     depends_on:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+
+  # Applies rules that depend on time: unpaid orders, reminders, payouts.
+  tasks:
+    extends: api
+    command: python manage.py run_due_tasks --forever
+    environment:
+      RUN_MIGRATIONS: "false"
+    ports: !reset []
+    depends_on:
+      api:
         condition: service_healthy
 
   db:

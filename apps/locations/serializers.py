@@ -22,6 +22,7 @@ class CityPricingSerializer(serializers.ModelSerializer):
             "max_distance_km",
             "minimum_order",
             "express_charge",
+            "compensation_cap",
             "rider_commission_rate",
             "distance_bands",
         ]
