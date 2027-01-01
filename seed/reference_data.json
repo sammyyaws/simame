@@ -1,0 +1,64 @@
+{
+  "countries": [
+    {
+      "code": "GH",
+      "name": "Ghana",
+      "currency": "GHS",
+      "document_types": [
+        {"code": "owner_id", "name": "Owner's Ghana Card", "is_required": true},
+        {"code": "business_registration", "name": "Business registration certificate", "is_required": false},
+        {"code": "proof_of_address", "name": "Proof of shop address", "is_required": false}
+      ],
+      "regions": [
+        {
+          "name": "Ashanti",
+          "cities": [
+            {
+              "slug": "kumasi",
+              "name": "Kumasi",
+              "timezone": "Africa/Accra",
+              "latitude": "6.688480",
+              "longitude": "-1.624430",
+              "radius_km": "25.0",
+              "pricing": {
+                "road_factor": "1.30",
+                "max_distance_km": "8.00",
+                "minimum_order": 0,
+                "express_charge": 0,
+                "rider_commission_rate": "0.00",
+                "distance_bands": [
+                  {"up_to_km": "2.00", "fee": 800},
+                  {"up_to_km": "5.00", "fee": 1200},
+                  {"up_to_km": "8.00", "fee": 1800}
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "services": [
+    {"slug": "wash-and-fold", "name": "Wash and fold", "description": "Washed, dried and folded."},
+    {"slug": "wash-and-iron", "name": "Wash and iron", "description": "Washed, dried and ironed."},
+    {"slug": "iron-only", "name": "Iron only", "description": "Clean clothes, ironed."},
+    {"slug": "dry-clean", "name": "Dry clean", "description": "For suits and delicate fabrics."}
+  ],
+  "garment_types": [
+    {"slug": "shirt", "name": "Shirt"},
+    {"slug": "t-shirt", "name": "T-shirt"},
+    {"slug": "trousers", "name": "Trousers"},
+    {"slug": "jeans", "name": "Jeans"},
+    {"slug": "shorts", "name": "Shorts"},
+    {"slug": "skirt", "name": "Skirt"},
+    {"slug": "dress", "name": "Dress"},
+    {"slug": "kaba-and-slit", "name": "Kaba and slit"},
+    {"slug": "smock", "name": "Smock (fugu)"},
+    {"slug": "suit", "name": "Suit, two pieces"},
+    {"slug": "jacket", "name": "Jacket"},
+    {"slug": "bedsheet", "name": "Bedsheet"},
+    {"slug": "duvet", "name": "Duvet"},
+    {"slug": "towel", "name": "Towel"},
+    {"slug": "curtain", "name": "Curtain"}
+  ]
+}
