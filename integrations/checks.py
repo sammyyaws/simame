@@ -7,12 +7,16 @@ from .sms import get_sms_provider
 
 @register(Tags.security, deploy=True)
 def providers_are_real(app_configs, **kwargs):
-    problems = []
+    problems = [
+        Error(f"{name} is empty, so no text message can be sent.", id="integrations.E003")
+        for name in get_sms_provider().required_settings
+        if not getattr(settings, name)
+    ]
     if not get_sms_provider().delivers:
         problems.append(
             Error(
                 f"{settings.SMS_PROVIDER} does not send real messages, so nobody could sign in.",
-                hint="Set SMS_PROVIDER to an adapter for your SMS company.",
+                hint="Set SMS_PROVIDER to the Sailup provider; see .env.example.",
                 id="integrations.E001",
             )
         )

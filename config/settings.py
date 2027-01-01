@@ -133,6 +133,10 @@ DEFAULT_PHONE_REGION = env("DEFAULT_PHONE_REGION", default="GH")
 
 SMS_PROVIDER = env("SMS_PROVIDER", default="integrations.sms.console.ConsoleSmsProvider")
 SMS_SENDER_NAME = env("SMS_SENDER_NAME", default="Simame")
+SMS_TIMEOUT_SECONDS = env.int("SMS_TIMEOUT_SECONDS", default=10)
+SAILUP_URL = env("SAILUP_URL", default="https://api.sailup.io/v1")
+SAILUP_API_KEY = env("SAILUP_API_KEY", default="")
+SAILUP_SENDER_ID = env("SAILUP_SENDER_ID", default=SMS_SENDER_NAME)
 
 # Payments: "sandbox" takes no real money and is for development only.
 PAYMENT_PROVIDER = env(

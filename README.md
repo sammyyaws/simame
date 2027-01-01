@@ -57,7 +57,7 @@ docker compose exec api ruff check .
 
 ## Before going live
 
-- Add an SMS adapter: subclass `SmsProvider` in `integrations/sms/` and set `SMS_PROVIDER` to it.
+- For Sailup, register a sender ID in the Sailup project and wait until it is active. Then set `SMS_PROVIDER` to `integrations.sms.sailup.SailupSmsProvider` and fill in `SAILUP_API_KEY` and `SAILUP_SENDER_ID`. Check it with `python manage.py send_test_sms 0201234567`. Sailup covers Ghana; for another country, subclass `SmsProvider` in `integrations/sms/`.
 - For Paystack, set `PAYMENT_PROVIDER` to `integrations.payments.paystack.PaystackPaymentProvider` and add `PAYSTACK_SECRET_KEY` and `PAYSTACK_WEBHOOK_SECRET`. In the Paystack dashboard, set the webhook address to `https://<your site>/api/v1/payments/webhook/`.
 - Run `run_due_tasks --forever` next to the API, and use Redis for `CACHE_URL`.
 - Payouts are prepared by the app and sent by a person, who then enters the transfer reference.

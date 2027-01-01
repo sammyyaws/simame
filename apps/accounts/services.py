@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 
 from django.conf import settings
@@ -12,6 +13,7 @@ from integrations.sms import SmsDeliveryError, get_sms_provider
 
 from .models import LoginCode, RoleCode, User
 
+logger = logging.getLogger(__name__)
 LOGIN_PURPOSE = "login-code"
 
 
@@ -45,6 +47,7 @@ def send_login_code(phone):
     try:
         get_sms_provider().send(phone, message)
     except SmsDeliveryError as exc:
+        logger.error("A sign-in code was not delivered: %s", exc)
         cache.delete(lock)
         raise ServiceUnavailableError("The code could not be sent. Try again.") from exc
 

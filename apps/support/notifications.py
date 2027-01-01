@@ -49,8 +49,8 @@ def deliver(notification, text=None):
     try:
         get_sms_provider().send(notification.phone, text or notification.body)
         notification.status = NotificationStatus.SENT
-    except SmsDeliveryError:
-        logger.warning("Message %s was not delivered", notification.pk)
+    except SmsDeliveryError as exc:
+        logger.warning("Message %s was not delivered: %s", notification.pk, exc)
         has_secret = "[hidden]" in notification.body
         if has_secret or notification.attempts >= settings.SMS_MAX_ATTEMPTS:
             notification.status = NotificationStatus.FAILED

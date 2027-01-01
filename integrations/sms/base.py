@@ -9,6 +9,7 @@ class SmsProvider(ABC):
     """To add an SMS company, subclass this and point SMS_PROVIDER at the new class."""
 
     delivers = True
+    required_settings: tuple[str, ...] = ()
 
     @abstractmethod
     def send(self, phone: str, message: str) -> None:
